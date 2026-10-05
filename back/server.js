@@ -9,7 +9,7 @@ const { renderTextTab } = require("./textTab");
 const { searchUg, fetchUgTab } = require("./ug");
 const { seedChords } = require("./chord-data");
 
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3042;
 const ROOT_DIR = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT_DIR, "data");
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
@@ -315,6 +315,20 @@ app.get("/api/ug/search", async (req, res) => {
   try {
     const page = parseInt(req.query.page, 10) || 1;
     const result = await searchUg(req.query.q || "", page);
+    const ugIds = result.items.map((i) => i.id).filter((id) => id != null);
+    const importedIds = new Map();
+    if (ugIds.length) {
+      const placeholders = ugIds.map(() => "?").join(",");
+      const rows = db
+        .prepare(`SELECT ug_id, id FROM ug_tabs WHERE ug_id IN (${placeholders})`)
+        .all(...ugIds);
+      for (const r of rows) importedIds.set(Number(r.ug_id), r.id);
+    }
+    result.items = result.items.map((i) => ({
+      ...i,
+      imported: i.id != null && importedIds.has(Number(i.id)),
+      importedTabId: i.id != null ? importedIds.get(Number(i.id)) || null : null,
+    }));
     res.json(result);
   } catch (err) {
     res.status(502).json({ error: err.message });

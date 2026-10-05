@@ -92,6 +92,22 @@
   background: rgba(255, 255, 255, 0.03);
 }
 
+.ug-table tbody tr.highlighted {
+  background: rgba(76, 175, 80, 0.15);
+  box-shadow: inset 3px 0 0 #4caf50;
+}
+
+.ug-table tbody tr.imported td {
+  color: var(--muted);
+}
+
+.imported-link {
+  color: #4caf50;
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .ug-table td.actions {
   text-align: right;
   white-space: nowrap;

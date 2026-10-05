@@ -25,6 +25,7 @@ export class UgImportComponent implements OnInit {
   error = '';
   busyUrl = '';
   importedUrl = '';
+  highlightedUrl = '';
   page = 1;
   totalPages = 1;
   loadingMore = false;
@@ -92,6 +93,7 @@ export class UgImportComponent implements OnInit {
     this.busyUrl = item.url;
     this.error = '';
     this.importedUrl = '';
+    this.highlightedUrl = '';
     this.importFolderError = '';
     try {
       let folderId: number | null = null;
@@ -118,6 +120,11 @@ export class UgImportComponent implements OnInit {
           .toPromise();
       }
       this.importedUrl = r ? `/song/${r.song_id}` : '';
+      if (r) {
+        item.imported = true;
+        item.importedTabId = r.id;
+        this.highlightedUrl = item.url;
+      }
     } catch (err: any) {
       this.importFolderError =
         (err?.error?.error || err?.message || '').toString() || 'Import failed';
@@ -133,6 +140,7 @@ export class UgImportComponent implements OnInit {
     this.searching = true;
     this.error = '';
     this.searched = false;
+    this.highlightedUrl = '';
     try {
       const r = await this.api.ugSearch(q).toPromise();
       if (r) {

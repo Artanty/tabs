@@ -89,6 +89,8 @@ export interface UgSearchResult {
   rating: number;
   difficulty: string | null;
   date: number | null;
+  imported?: boolean;
+  importedTabId?: number | null;
 }
 
 export interface SongDetail {

@@ -87,4 +87,4 @@ matched with a plain `LIKE` fallback and merged into the results.
 - alphaTab browser build + soundfont are vendored under `web/src/assets/alphatab/`
   and loaded as a script tag; the viewer (`tab-viewer`) wires `alphaTab.AlphaTabApi`
   for rendering, playback (play/pause/stop, speed, loop) and track selection.
-- Dev server proxies `/api/*` to the API on 3001 (`proxy.conf.json`).
+- Dev server proxies `/api/*` to the API on 3042 (`proxy.conf.json`).

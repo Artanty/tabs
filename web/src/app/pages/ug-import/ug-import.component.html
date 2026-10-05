@@ -11,7 +11,7 @@
       placeholder="Artist or song…"
       [(ngModel)]="query"
       (keydown)="onKey($event)"
-      (ngModelChange)="importedUrl = ''"
+      (ngModelChange)="importedUrl = ''; highlightedUrl = ''"
     />
     <button class="primary" (click)="onSearch()" [disabled]="searching || !query.trim()">
       {{ searching ? 'Searching…' : 'Search' }}
@@ -37,7 +37,7 @@
       </tr>
     </thead>
     <tbody>
-      <tr *ngFor="let item of sortedResults">
+      <tr *ngFor="let item of sortedResults" [class.imported]="item.imported" [class.highlighted]="highlightedUrl === item.url">
         <td>{{ item.song }}</td>
         <td>{{ item.artist }}</td>
         <td><span class="pill">{{ item.type }}</span></td>
@@ -45,15 +45,25 @@
         <td>{{ item.votes }}</td>
         <td>{{ item.version > 1 ? 'v' + item.version : '' }}</td>
         <td class="actions">
-          <button
-            *ngIf="busyUrl !== item.url"
-            (click)="onImport(item)"
-            class="primary"
-            [disabled]="!!busyUrl"
-          >
-            Import
-          </button>
-          <span *ngIf="busyUrl === item.url" class="muted">Importing…</span>
+          <ng-container *ngIf="item.imported; else importBtn">
+            <a
+              [routerLink]="['/tab', item.importedTabId]"
+              [queryParams]="{ kind: 'ug' }"
+              class="imported-link"
+              >✔ Imported</a
+            >
+          </ng-container>
+          <ng-template #importBtn>
+            <button
+              *ngIf="busyUrl !== item.url"
+              (click)="onImport(item)"
+              class="primary"
+              [disabled]="!!busyUrl"
+            >
+              Import
+            </button>
+            <span *ngIf="busyUrl === item.url" class="muted">Importing…</span>
+          </ng-template>
         </td>
       </tr>
     </tbody>

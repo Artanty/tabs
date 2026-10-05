@@ -9,7 +9,7 @@ folders, favorites, and a chord library.
 
 ```
 tabs/
-├── server/                  # Express API (port 3001)
+├── server/                  # Express API (port 3042)
 │   ├── server.js            # routes, SQLite access, import pipeline
 │   ├── indexer.js           # Guitar Pro parsing via alphaTab ScoreLoader
 │   ├── ug.js                # Ultimate Guitar search/import (scraping)
@@ -57,7 +57,7 @@ tabs/
 
 Per repo convention, the server is run by the user (not spawned by tooling).
 
-**1. API server (port 3001)**
+**1. API server (port 3042)**
 
 ```bash
 cd tabs/server
@@ -65,7 +65,7 @@ npm install        # once
 npm start          # nodemon server.js (or: npm run start:no-watch)
 ```
 
-**2. Angular frontend (port 4200)**
+**2. Angular frontend (port 4208)**
 
 ```bash
 cd tabs/web
@@ -73,8 +73,8 @@ npm install        # once
 npm start          # ng serve
 ```
 
-Then open **http://localhost:4200**. The dev server proxies `/api/*` to
-`http://localhost:3001` (`tabs/web/proxy.conf.json`).
+Then open **http://localhost:4208**. The dev server proxies `/api/*` to
+`http://localhost:3042` (`tabs/web/proxy.conf.json`).
 
 ## API endpoints
 
@@ -105,7 +105,7 @@ Then open **http://localhost:4200**. The dev server proxies `/api/*` to
 | GET | `/api/chords` | chord library (`?q=`, `?quality=`) |
 | GET | `/api/chords/qualities` | distinct chord qualities |
 
-Config via env vars: `PORT` (default 3001), `DB_PATH`, `INDEX_BATCH` (default 200).
+Config via env vars: `PORT` (default 3042), `DB_PATH`, `INDEX_BATCH` (default 200).
 
 ## Database
 
