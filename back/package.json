@@ -4,7 +4,7 @@
   "private": true,
   "main": "server.js",
   "scripts": {
-    "start": "nodemon server.js",
+    "start": "node server.js",
     "start:no-watch": "node server.js",
     "scan": "node scripts/scan.js"
   },
