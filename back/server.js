@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { indexFile, upsertArtist, upsertSong } = require("./indexer");
+const gpDrums = require("./gpDrums");
 const { renderTextTab } = require("./textTab");
 const { searchUg, fetchUgTab } = require("./ug");
 const { seedChords } = require("./chord-data");
@@ -306,6 +307,64 @@ app.get("/api/tabs/:id/text", (req, res) => {
     const { parseScore } = require("./indexer");
     const score = parseScore(fs.readFileSync(full));
     res.type("text/plain").send(renderTextTab(score));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GP drum bridge: drum-track candidates, and format-0 GM-ch10 MIDI export
+// (feed the result straight into drum_web's import).
+app.get("/api/tabs/:id/drums", (req, res) => {
+  try {
+    const row = db.prepare(
+      "SELECT f.path, f.filename FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?"
+    ).get(req.params.id);
+    if (!row || !row.path) return res.status(404).json({ error: "tab not found" });
+    const full = path.join(ROOT_DIR, row.path);
+    if (!fs.existsSync(full)) return res.status(404).json({ error: "file missing on disk" });
+    const bytes = fs.readFileSync(full);
+    const track = req.query.track;
+    if (track == null) {
+      res.json({ ok: true, candidates: gpDrums.drumCandidates(bytes) });
+      return;
+    }
+    const { midi, trackName, noteCount } = gpDrums.scoreToDrumMidi(bytes, parseInt(track, 10));
+    const base = path.basename(row.filename || "tab", path.extname(row.filename || "tab"));
+    res.setHeader("Content-Type", "audio/midi");
+    res.setHeader("Content-Disposition",
+      `attachment; filename="${encodeURIComponent(base)} - drums.mid"`);
+    res.send(midi);
+    console.log(`gpDrums: tab ${req.params.id} track ${track} (${trackName}) → ${noteCount} notes`);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Same bridge for an uploaded GP file (no db round-trip) — drum_web's
+// import page can POST here and pipe the reply into its /imp/upload.
+app.options("/api/gp/drums", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.end();
+});
+app.post("/api/gp/drums", upload.single("file"), (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: "file is required" });
+    }
+    const bytes = req.file.buffer;
+    const track = req.query.track;
+    if (track == null) {
+      return res.json({ ok: true, candidates: gpDrums.drumCandidates(bytes) });
+    }
+    const { midi, trackName, noteCount } = gpDrums.scoreToDrumMidi(bytes, parseInt(track, 10));
+    const base = path.basename(req.file.originalname || "tab", path.extname(req.file.originalname || "tab"));
+    res.setHeader("Content-Type", "audio/midi");
+    res.setHeader("Content-Disposition",
+      `attachment; filename="${encodeURIComponent(base)} - drums.mid"`);
+    res.send(midi);
+    console.log(`gpDrums: upload ${base} track ${track} (${trackName}) → ${noteCount} notes`);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
