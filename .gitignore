@@ -1,3 +1,6 @@
+data/drum_midi/*
+data/song_midi/*
+
 # Logs
 logs
 *.log
