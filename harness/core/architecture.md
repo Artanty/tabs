@@ -26,3 +26,12 @@ Local bass tab library. Two processes:
 
 - API: `cd back && npm start` (node 22, see `.nvmrc`).
 - Web: `cd web && npx ng serve --proxy-config proxy.conf.json`.
+
+## Pattern library (S165, 2026-11-27)
+
+- `GET /api/library/stats|search` (filters + `mask_<instr>` groove bitmasks,
+  `exact=1`), `GET /api/library/item/:id/midi` (ALL ch-10 tracks MERGED into
+  one format-0 file — full songs split the kit across Kick/Snare/OH tracks),
+  `POST /api/library/scan {root}`. CORS `*` (drum_web :8080 calls these).
+- DB `data/library.db` (separate from tabs.db); corpora under `data/`.
+- See [features/library.md](../features/library.md).

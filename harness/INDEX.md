@@ -24,6 +24,8 @@ Layers (load only what a task needs):
 - `data-model.md` — tables, the `kind` gp/ug composite-key pattern, files dedup.
 
 ## features/
+- `library.md` — drum-pattern index (data/library.db), /api/library/*, analysis
+  heuristics, search-by-groove; librarian role; consumers get merged ch-10 .mid.
 - `gp-import.md` — upload/scan/index pipeline, SHA-256 dedup, alphaTab metadata.
 - `ug-import.md` — Ultimate Guitar scraping, throttling, Pro rejection.
 - `tab-viewer.md` — alphaTab viewer, playback, text-tab renderer (skips percussion).

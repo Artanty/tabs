@@ -6,6 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { indexFile, upsertArtist, upsertSong } = require("./indexer");
 const gpDrums = require("./gpDrums");
+const library = require("./library");
 const { renderTextTab } = require("./textTab");
 const { searchUg, fetchUgTab } = require("./ug");
 const { seedChords } = require("./chord-data");
@@ -775,6 +776,44 @@ app.get("/api/import/status", (_req, res) => {
 });
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
+
+// --- Library (drum-pattern index; consumers: drum web /library, future iOS)
+// CORS-open: the drum_web page (origin :8080) calls these directly.
+app.use("/api/library", (req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  if (req.method === "OPTIONS") {
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    return res.end();
+  }
+  next();
+});
+app.get("/api/library/stats", (_req, res) =>
+  res.json({ ok: true, ...library.stats() }));
+app.get("/api/library/search", (req, res) => {
+  try {
+    const q = { ...req.query };
+    for (const k of ["instr", "noinstr"]) q[k] = [].concat(req.query[k] || []);
+    res.json({ ok: true, ...library.search(q) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.get("/api/library/item/:id/midi", (req, res) => {
+  try {
+    const midi = library.itemMidi(parseInt(req.params.id, 10));
+    res.setHeader("Content-Type", "audio/midi");
+    res.send(midi);
+  } catch (err) { res.status(404).json({ error: err.message }); }
+});
+app.post("/api/library/scan", (req, res) => {
+  try {
+    const root = String(req.body.root || "").trim();
+    const folders = Array.isArray(req.body.folders) && req.body.folders.length
+      ? req.body.folders : null;
+    const limit = parseInt(req.body.limit, 10) || 0;
+    const stats = library.scan(root, folders, limit,
+      (m) => console.log("[library] " + m));
+    res.json({ ok: true, stats, root });
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
 
 app.get("/api/chords/qualities", (_req, res) => {
   res.json(db.prepare(`SELECT DISTINCT quality FROM chords ORDER BY id`).all().map((r) => r.quality));
