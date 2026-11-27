@@ -1,7 +1,5 @@
 # harness/ — the working knowledge of this project
 
-Roadmap: `../PLANS.md` (v1 hub → v2 SEO/auth → v3 Yandex.Music import, audio→MIDI; cross-project contract with ../drum).
-
 Layers (load only what a task needs):
 
 - `core/` — always-true facts. Read the relevant one when a task touches that
@@ -10,6 +8,15 @@ Layers (load only what a task needs):
   decisions behind it. Read before changing that feature.
 - `incidents/` — one file per field bug: symptom → root cause → fix, named
   `YY-MM-DD_keywords.md` (none recorded yet).
+- `tasks/` — queued tasks/roadmap not yet started (one file per task; moved
+  into core/features/DECISIONS when done):
+  - `v1-notes-hub.md` — library of all tab shapes/extensions, acquisition,
+    GUI creation, GP⇄MIDI⇄txt conversion, display, artist→album→song spine;
+    cross-project contract with ../drum.
+  - `v2-seo-site.md` — SEO site for traffic (SSR), maybe auth/users.
+  - `v3-yandex-music-import.md` — import artists/albums/songs, custom tabs,
+    sound playback.
+  - `v3-plst-and-audio-to-midi.md` — plst integration, audio→MIDI.
 - The live session log is `harness/DECISIONS.md` (read it first; per AGENTS.md).
 
 ## core/
