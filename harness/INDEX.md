@@ -1,5 +1,7 @@
 # harness/ — the working knowledge of this project
 
+Roadmap: `../PLANS.md` (v1 hub → v2 SEO/auth → v3 Yandex.Music import, audio→MIDI; cross-project contract with ../drum).
+
 Layers (load only what a task needs):
 
 - `core/` — always-true facts. Read the relevant one when a task touches that
