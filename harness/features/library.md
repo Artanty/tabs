@@ -6,12 +6,20 @@ on disk, the SQLite index, and the search API; consumers (drum web
 metadata + raw .mid bytes. Kit interpretation (scores, apply) stays
 consumer-side — tabs never knows about Deluge.
 
+GUI: tabs' own Angular page at `/patterns` (nav "Patterns",
+`web/src/app/pages/library/`) — filters, instrument must/must-not cycles,
+groove grid, results with mini grids and .mid download links, scan dialog.
+It replaced drum_web's /library as the primary viewer for tabs deploys;
+drum's page remains for its stage-side load flow.
+
 - Code: `back/library.js` (port of drum's S162 `Tools/importer/library.py`,
   which was DELETED there in S165) + routes in `back/server.js`.
-- DB: `data/library.db` (WAL, separate from tabs.db). Tables:
-  `files` (path, folder, tempo, time_sig, swing, density, is_fill,
-  num_notes, **root** — per-row corpus root, corpora coexist),
-  `file_instr`, `groove` (first-bar 16-bit bitmask per instrument).
+- DB (MySQL since 2026-11-27; was `data/library.db` SQLite): tables
+  `patterns` (was files; path, folder, tempo, time_sig, swing, density,
+  is_fill, num_notes, **root** — per-row corpus root, corpora coexist),
+  `pattern_instr` (merged file_instr+groove: file_id, instr, hits, mask),
+  `pattern_blobs` (LONGBLOB raw .mid — primary source for item midi,
+  disk fallback). `itemBytes()` in back/library.js picks blob→disk.
 - Own stdlib SMF parser inside library.js (port of drum's midi_parser
   essentials — no deps). GOTCHA fixed during the port: running-status
   events — the first data byte is the byte AT the cursor, don't

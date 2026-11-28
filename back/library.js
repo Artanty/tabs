@@ -13,9 +13,9 @@
 
 const fs = require("fs");
 const path = require("path");
+const { one, q, rows } = require("./db");
 
 const ROOT_DIR = path.join(__dirname, "..");
-const DB_PATH = path.join(ROOT_DIR, "data", "library.db");
 
 // --- minimal SMF parser (port of drum's midi_parser essentials) ----------
 
@@ -266,27 +266,7 @@ function analyzeFile(filepath, archiveRoot) {
   };
 }
 
-// --- index ----------------------------------------------------------------
-
-function connect() {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-  const { DatabaseSync } = require("node:sqlite");
-  const db = new DatabaseSync(DB_PATH);
-  db.exec(`
-  CREATE TABLE IF NOT EXISTS files(
-    id INTEGER PRIMARY KEY, path TEXT UNIQUE, filename TEXT,
-    folder TEXT, size INT, bars INT, tempo REAL, time_sig TEXT,
-    swing REAL, density REAL, is_fill INT, num_notes INT,
-    added_at TEXT, root TEXT);
-  CREATE TABLE IF NOT EXISTS file_instr(
-    file_id INT, instr TEXT, hits INT, PRIMARY KEY(file_id, instr));
-  CREATE TABLE IF NOT EXISTS groove(
-    file_id INT, instr TEXT, mask INT, PRIMARY KEY(file_id, instr));
-  CREATE INDEX IF NOT EXISTS idx_files_folder ON files(folder);
-  PRAGMA journal_mode = WAL;
-  `);
-  return db;
-}
+// --- index (MySQL: patterns / pattern_instr / pattern_blobs) ---------------
 
 function collectMidiFiles(root, folders) {
   const out = [];
@@ -311,7 +291,7 @@ function collectMidiFiles(root, folders) {
   return out;
 }
 
-function scan(root, folders = null, limit = 0, log = () => {}) {
+async function scan(root, folders = null, limit = 0, log = () => {}) {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory())
     throw new Error(`not a directory: ${root}`);
   const files = [];
@@ -319,96 +299,118 @@ function scan(root, folders = null, limit = 0, log = () => {}) {
     files.push(f);
     if (limit && files.length >= limit) break;
   }
-  const db = connect();
-  const done = new Set(db.prepare("SELECT path FROM files").all().map((r) => r.path));
+  const done = new Set((await rows("SELECT path FROM patterns")).map((r) => r.path));
   const todo = files.filter((f) => !done.has(path.relative(root, f).split(path.sep).join("/")));
   log(`library scan: ${files.length} files, ${todo.length} new`);
   let indexed = 0, unusable = 0, batch = 0;
-  const insert = db.prepare(
-    "INSERT OR IGNORE INTO files(path, filename, folder, size, bars, tempo, " +
-    "time_sig, swing, density, is_fill, num_notes, added_at, root) " +
-    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
-  const insertInstr = db.prepare("INSERT OR IGNORE INTO file_instr VALUES (?,?,?)");
-  const insertGroove = db.prepare("INSERT OR IGNORE INTO groove VALUES (?,?,?)");
-  db.exec("BEGIN");
   for (const f of todo) {
     const r = analyzeFile(f, root);
     if (!r) { unusable++; continue; }
-    const info = insert.run(r.path, r.filename, r.folder, r.size, r.bars, r.tempo,
-      r.time_sig, r.swing, r.density, r.is_fill, r.num_notes,
-      new Date().toISOString().slice(0, 16).replace("T", " "), root);
-    const fid = Number(info.lastInsertRowid);
-    if (fid) {
-      for (const [i, h] of Object.entries(r.instruments)) insertInstr.run(fid, i, h);
-      for (const [i, m] of Object.entries(r.groove)) insertGroove.run(fid, i, m);
-      indexed++;
+    try {
+      const [info] = await q(
+        "INSERT IGNORE INTO patterns(path, filename, folder, size, bars, tempo, " +
+        "time_sig, swing, density, is_fill, num_notes, added_at, root) " +
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        [r.path, r.filename, r.folder, r.size, r.bars, r.tempo,
+         r.time_sig, r.swing, r.density, r.is_fill, r.num_notes,
+         new Date().toISOString().slice(0, 16).replace("T", " "), root]);
+      const fid = info.insertId;
+      if (fid) {
+        // merged instr+groove rows (identical keys in the SQLite layout)
+        const seen = new Set();
+        for (const [i, h] of Object.entries(r.instruments)) {
+          await q("INSERT IGNORE INTO pattern_instr (file_id, instr, hits, mask) VALUES (?,?,?,?)",
+            [fid, i, h, r.groove[i] != null ? r.groove[i] : null]);
+          seen.add(i);
+        }
+        for (const [i, m] of Object.entries(r.groove)) {
+          if (!seen.has(i)) {
+            await q("INSERT IGNORE INTO pattern_instr (file_id, instr, hits, mask) VALUES (?,?,?,?)",
+              [fid, i, 0, m]);
+          }
+        }
+        // raw bytes into the blob store
+        try {
+          await q("INSERT IGNORE INTO pattern_blobs (pattern_id, data) VALUES (?,?)",
+            [fid, fs.readFileSync(f)]);
+        } catch (e) {
+          log(`blob skipped ${r.path}: ${e.message}`);
+        }
+        indexed++;
+      }
+    } catch (e) {
+      log(`insert failed ${f}: ${e.message}`);
     }
-    if (++batch >= 500) { db.exec("COMMIT"); db.exec("BEGIN"); batch = 0; }
+    if (++batch >= 500) { batch = 0; log(`… ${indexed} indexed so far`); }
   }
-  db.exec("COMMIT");
-  const total = db.prepare("SELECT COUNT(*) c FROM files").get().c;
-  db.close();
+  const total = (await one("SELECT COUNT(*) c FROM patterns")).c;
   return { scanned: files.length, new: todo.length, indexed, unusable, total };
 }
 
-function stats() {
-  const db = connect();
-  const folders = db.prepare(
-    "SELECT folder, COUNT(*) patterns FROM files GROUP BY folder ORDER BY COUNT(*) DESC").all();
-  const total = db.prepare("SELECT COUNT(*) c FROM files").get().c;
-  db.close();
+async function stats() {
+  const folders = await rows(
+    "SELECT folder, COUNT(*) patterns FROM patterns GROUP BY folder ORDER BY COUNT(*) DESC");
+  const total = (await one("SELECT COUNT(*) c FROM patterns")).c;
   return { total, folders };
 }
 
-function search(q) {
+async function search(qs) {
   const where = [], params = [];
-  if (q.q) { where.push("(filename LIKE ? OR path LIKE ?)"); params.push(`%${q.q}%`, `%${q.q}%`); }
-  if (q.folder) { where.push("folder = ?"); params.push(q.folder); }
-  if (+q.bpmMin) { where.push("tempo >= ?"); params.push(+q.bpmMin); }
-  if (+q.bpmMax) { where.push("tempo <= ?"); params.push(+q.bpmMax); }
-  if (q.sig) { where.push("time_sig = ?"); params.push(q.sig); }
-  if (q.swing === "swing") where.push("swing >= 1.25");
-  else if (q.swing === "straight") where.push("swing < 1.25");
-  if (q.fill === "fill") where.push("is_fill = 1");
-  else if (q.fill === "groove") where.push("is_fill = 0");
-  for (const i of [].concat(q.instr || [])) {
-    where.push("id IN (SELECT file_id FROM file_instr WHERE instr = ?)"); params.push(i);
+  if (qs.q) { where.push("(filename LIKE ? OR path LIKE ?)"); params.push(`%${qs.q}%`, `%${qs.q}%`); }
+  if (qs.folder) { where.push("folder = ?"); params.push(qs.folder); }
+  if (+qs.bpmMin) { where.push("tempo >= ?"); params.push(+qs.bpmMin); }
+  if (+qs.bpmMax) { where.push("tempo <= ?"); params.push(+qs.bpmMax); }
+  if (qs.sig) { where.push("time_sig = ?"); params.push(qs.sig); }
+  if (qs.swing === "swing") where.push("swing >= 1.25");
+  else if (qs.swing === "straight") where.push("swing < 1.25");
+  if (qs.fill === "fill") where.push("is_fill = 1");
+  else if (qs.fill === "groove") where.push("is_fill = 0");
+  for (const i of [].concat(qs.instr || [])) {
+    where.push("id IN (SELECT file_id FROM pattern_instr WHERE instr = ?)"); params.push(i);
   }
-  for (const i of [].concat(q.noinstr || [])) {
-    where.push("id NOT IN (SELECT file_id FROM file_instr WHERE instr = ?)"); params.push(i);
+  for (const i of [].concat(qs.noinstr || [])) {
+    where.push("id NOT IN (SELECT file_id FROM pattern_instr WHERE instr = ?)"); params.push(i);
   }
   for (const instr of GROOVE_INSTR) {
-    const bits = +q["mask_" + instr];
+    const bits = +qs["mask_" + instr];
     if (!bits) continue;
-    where.push(q.exact
-      ? "id IN (SELECT file_id FROM groove WHERE instr = ? AND mask = ?)"
-      : "id IN (SELECT file_id FROM groove WHERE instr = ? AND (mask & ?) = ?)");
-    if (q.exact) params.push(instr, bits);
+    where.push(qs.exact
+      ? "id IN (SELECT file_id FROM pattern_instr WHERE instr = ? AND mask = ?)"
+      : "id IN (SELECT file_id FROM pattern_instr WHERE instr = ? AND (mask & ?) = ?)");
+    if (qs.exact) params.push(instr, bits);
     else params.push(instr, bits, bits);
   }
   const clause = where.length ? "WHERE " + where.join(" AND ") : "";
-  const db = connect();
-  const total = db.prepare(`SELECT COUNT(*) c FROM files ${clause}`).get(...params).c;
-  const rows = db.prepare(
+  const total = (await one(`SELECT COUNT(*) c FROM patterns ${clause}`, params)).c;
+  const rws = await rows(
     `SELECT id, path, folder, bars, tempo, time_sig, swing, density, is_fill, num_notes
-     FROM files ${clause} ORDER BY folder, path LIMIT ? OFFSET ?`)
-    .all(...params, Math.min(200, +q.limit || 60), +q.offset || 0);
-  const instrStmt = db.prepare("SELECT instr FROM file_instr WHERE file_id = ? ORDER BY hits DESC");
-  const grooveStmt = db.prepare("SELECT instr, mask FROM groove WHERE file_id = ?");
-  const items = rows.map((r) => ({
-    ...r, timeSig: r.time_sig, isFill: r.is_fill, numNotes: r.num_notes,
-    instruments: instrStmt.all(r.id).map((x) => x.instr),
-    groove: Object.fromEntries(grooveStmt.all(r.id).map((x) => [x.instr, x.mask])),
-  }));
-  db.close();
+     FROM patterns ${clause} ORDER BY folder, path LIMIT ? OFFSET ?`,
+    [...params, Math.min(200, +qs.limit || 60), +qs.offset || 0]);
+  const items = [];
+  for (const r of rws) {
+    const instrs = await rows(
+      "SELECT instr, hits, mask FROM pattern_instr WHERE file_id = ? ORDER BY hits DESC", [r.id]);
+    items.push({
+      ...r, timeSig: r.time_sig, isFill: r.is_fill, numNotes: r.num_notes,
+      instruments: instrs.map((x) => x.instr),
+      groove: Object.fromEntries(
+        instrs.filter((x) => x.mask != null).map((x) => [x.instr, x.mask])),
+    });
+  }
   return { total, items };
 }
 
+// Raw source bytes of an item: blob store first, disk fallback.
+async function itemBytes(id) {
+  const row = await one("SELECT data FROM pattern_blobs WHERE pattern_id = ?", [id]);
+  if (row && row.data) return Buffer.from(row.data);
+  const disk = await itemPath(id);
+  return fs.readFileSync(disk);
+}
+
 // Absolute path of an indexed item (root stored per row — corpora coexist).
-function itemPath(id) {
-  const db = connect();
-  const row = db.prepare("SELECT path, root FROM files WHERE id = ?").get(id);
-  db.close();
+async function itemPath(id) {
+  const row = await one("SELECT path, root FROM patterns WHERE id = ?", [id]);
   if (!row || !row.root) throw new Error(`no library item ${id} (or no root — rescan)`);
   return path.join(row.root, row.path);
 }
@@ -417,9 +419,8 @@ function itemPath(id) {
 // across several ch-10 tracks (Kick/Snare/OH/…) — merge every drum track
 // so consumers get the whole kit in one channel. Fixed 16th durations
 // (consumers clamp anyway).
-function itemMidi(id) {
-  const full = itemPath(id);
-  const parsed = parseMidi(fs.readFileSync(full));
+async function itemMidi(id) {
+  const parsed = parseMidi(await itemBytes(id));
   if (!parsed) throw new Error("cannot re-parse item");
   const notes = [];
   for (const t of parsed.tracks)
@@ -462,4 +463,45 @@ function itemMidi(id) {
   ]);
 }
 
-module.exports = { scan, stats, search, itemPath, itemMidi, GROOVE_INSTR, DB_PATH };
+// Normalized notes of an item for remote consumers (iOS patterns sheet
+// S172): the drum track (ch 10 first, else looks-like-drums — the same
+// rule as analyzeFile) re-parsed and snapped to the 384-tick bar grid.
+// x = ticks (multiples of TICKS_PER_STEP), i = GM_MAP bucket (the app's
+// abstract kit vocabulary), v = velocity 1-127. Bar-shifted so x=0 is
+// the groove's first sounding bar — same alignment as the groove masks.
+// Capped at 16 bars to bound the JSON (consumers loop ≤4 bars anyway).
+async function itemNotes(id) {
+  const parsed = parseMidi(await itemBytes(id));
+  if (!parsed) throw new Error("cannot re-parse item");
+  let drumNotes = null;
+  outer: for (const t of parsed.tracks) {
+    const chans = Object.keys(t.notesByChannel).map(Number)
+      .sort((a, b) => (a === 9 ? -1 : b === 9 ? 1 : a - b));
+    for (const ch of chans) {
+      const notes = t.notesByChannel[ch];
+      if (ch === 9 || looksLikeDrums(notes)) { drumNotes = notes; break outer; }
+    }
+  }
+  if (!drumNotes || !drumNotes.length) throw new Error("no drum notes in item");
+  const scale = TICKS_PER_BAR / (4 * parsed.division);
+  let first = Infinity;
+  for (const n of drumNotes) if (n.tick < first) first = n.tick;
+  const shift = Math.floor((first * scale) / TICKS_PER_BAR) * TICKS_PER_BAR;
+  const capX = TICKS_PER_BAR * 16;
+  const notes = [];
+  let lastX = 0;
+  for (const n of drumNotes) {
+    const instr = GM_MAP[n.key];
+    if (!instr) continue;
+    const x = Math.round(((n.tick * scale - shift) / TICKS_PER_STEP)) * TICKS_PER_STEP;
+    if (x < 0 || x >= capX) continue;
+    lastX = Math.max(lastX, x);
+    notes.push({ i: instr, x, v: Math.max(1, Math.min(127, n.vel || 96)) });
+  }
+  if (!notes.length) throw new Error("no mapped drum notes in item");
+  const bars = Math.max(1, Math.ceil(lastX / TICKS_PER_BAR) || 1);
+  notes.sort((a, b) => a.x - b.x || (a.i < b.i ? -1 : a.i > b.i ? 1 : 0));
+  return { bars, notes };
+}
+
+module.exports = { scan, stats, search, itemPath, itemBytes, itemMidi, itemNotes, GROOVE_INSTR };

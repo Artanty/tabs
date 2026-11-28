@@ -6,9 +6,11 @@ import { TabViewerComponent } from './pages/tab-viewer/tab-viewer.component';
 import { ImportComponent } from './pages/import/import.component';
 import { UgImportComponent } from './pages/ug-import/ug-import.component';
 import { ChordsComponent } from './pages/chords/chords.component';
+import { LibraryComponent } from './pages/library/library.component';
 
 export const routes: Routes = [
   { path: '', component: BrowseComponent },
+  { path: 'patterns', component: LibraryComponent },
   { path: 'artist/:id', component: ArtistComponent },
   { path: 'song/:id', component: SongComponent },
   { path: 'tab/:id', component: TabViewerComponent },

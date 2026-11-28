@@ -3,6 +3,56 @@
 Plan → result, newest first. Distill old sessions into `harness/features/`
 and `harness/core/` when this grows.
 
+## 2026-11-27 — SQLite → MySQL migration (hosting DB, everything incl. .mid bytes)
+
+Plan: user's MySQL on hosting (5.7.35, 38 GB free, unlimited DBs) becomes the
+only store; 4.5 GB corpora go in as LONGBLOB (user choice); migration writes
+in small portions with timeouts (relational 200/chunk·150ms, blobs 20/chunk·500ms).
+
+Result:
+- New: `back/.env` (git-ignored creds), `back/db.js` (mysql2/promise pool,
+  multipleStatements for schema), `back/schema.mysql.sql` (10 tables +
+  tabs_search FULLTEXT + patterns/pattern_instr merged hits+mask +
+  pattern_blobs LONGBLOB), `back/scripts/migrate-to-mysql.js`.
+- Rewrote async: server.js/indexer.js/library.js/chord-data.js (~78 call
+  sites). FTS5 → tabs_search MATCH…AGAINST (BOOLEAN, all tokens ≥4 chars)
+  with LIKE fallback (5.7 InnoDB min token 4). itemMidi reads pattern_blobs,
+  disk fallback. sqlite files stay on disk as backup.
+- Gotchas hit: (1) multi-statement schema needs multipleStatements:true;
+  (2) utf8mb4 key cap 3072 bytes → prefix uniques songs(title(255)),
+  patterns(path(700)); (3) dotenv path must be __dirname-based for scripts.
+- Migrated: artists 2, songs 2, ug_tabs 3, chords 108, patterns 17,041,
+  pattern_instr 64,382; blobs uploading chunked. API verified end-to-end
+  (browse, UG, chords, search LIKE path, library stats/search, midi 200).
+- Blob upload final: 17,040/17,041 in MySQL (~92 MB — the *indexed* corpus
+  is only that; the rest of data/ is the unindexed 763k bulk archive + zip).
+  12MB file needed 512KB CONCAT chunks (proxy kills ~7MB+ packets).
+  The one 47.8MB "Black MIDI Lavender Town" CANNOT be stored: row hits
+  max_allowed_packet=20MB exactly; SET SESSION read-only, SET GLOBAL needs
+  SUPER (shared hosting). Served via disk fallback; pattern_blobs 17,040.
+  → User chose removal: pattern row + disk file deleted; now patterns =
+  pattern_blobs = pattern_instr(64,373) = 17,040, fully consistent.
+
+## 2026-11-27 — ONE server: back serves the built SPA + /patterns page
+
+Plan: user deploys tabs@back as a single server. Port drum's /library GUI
+into the Angular app (route `/patterns`, "Patterns" nav link) so the Python
+drum_web viewer is no longer needed for browsing; serve `web/dist/tabs-web`
+from Express with an SPA fallback.
+
+Result:
+- `back/server.js`: express.static + SPA fallback regex `/^\/(?!api\/).*/`
+  (skipped with a log line when no build exists — API-only mode).
+- New `web/src/app/pages/library/` (filters, instr cycle any→must→mustnot,
+  groove grid 6×16 kick-at-bottom, exact toggle, results table with mini
+  groove grids, pagination, per-item .mid download link, scan dialog).
+  api.service: getLibraryStats/librarySearch/scanLibrary; models: Library*.
+- Dropped drum-specific parts (score preview, save-as-clip, /imp upload).
+- Verified: ng build → node back/server.js → :3042 serves app + /patterns
+  fallback; search q=rock 3825 matches; groove mask search; .mid download
+  valid SMF format 0; /api/health untouched. Dev flow (ng serve+proxy) same.
+- GOTCHA: stale pre-edit server on 3042 → EADDRINUSE; kill before restart.
+
 ## 2026-11-27 — S165: pattern library MIGRATED here from drum (librarian role)
 
 Per the architecture decision (tabs = hub of all music notes, drum = stage):

@@ -1,5 +1,4 @@
 const express = require("express");
-const { DatabaseSync } = require("node:sqlite");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
@@ -10,12 +9,12 @@ const library = require("./library");
 const { renderTextTab } = require("./textTab");
 const { searchUg, fetchUgTab } = require("./ug");
 const { seedChords } = require("./chord-data");
+const { applySchema, one, q, rows } = require("./db");
 
 const PORT = process.env.PORT || 3042;
 const ROOT_DIR = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT_DIR, "data");
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
-const DB_PATH = process.env.DB_PATH || path.join(ROOT_DIR, "tabs.db");
 const BATCH_SIZE = parseInt(process.env.INDEX_BATCH || "200", 10);
 
 const EXTS = [".gp", ".gp3", ".gp4", ".gp5", ".gpx", ".gpif", ".capx", ".musicxml", ".mxl"];
@@ -23,10 +22,12 @@ const EXTS = [".gp", ".gp3", ".gp4", ".gp5", ".gpx", ".gpif", ".capx", ".musicxm
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-const db = new DatabaseSync(DB_PATH);
-const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
-db.exec(schema);
-seedChords(db);
+// mysql2 returns JSON columns as strings in some versions — normalize
+function parseJsonField(v) {
+  if (v == null) return [];
+  if (typeof v === "string") { try { return JSON.parse(v); } catch { return []; } }
+  return v;
+}
 
 const app = express();
 app.use(express.json());
@@ -52,18 +53,16 @@ function sha256(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
 }
 
-function attachTabFlags(items) {
+async function attachTabFlags(items) {
   if (!items || !items.length) return items || [];
-  const folderMap = db
-    .prepare(
-      `SELECT fi.kind, fi.tab_id, f.id, f.name
-       FROM folder_items fi
-       JOIN folders f ON f.id = fi.folder_id`
-    )
-    .all();
-  const favs = db
-    .prepare(`SELECT ref_id AS tab_id, tab_kind AS kind FROM favorites WHERE kind = 'tab'`)
-    .all();
+  const folderMap = await rows(
+    `SELECT fi.kind, fi.tab_id, f.id, f.name
+     FROM folder_items fi
+     JOIN folders f ON f.id = fi.folder_id`
+  );
+  const favs = await rows(
+    `SELECT ref_id AS tab_id, tab_kind AS kind FROM favorites WHERE kind = 'tab'`
+  );
   return items.map((it) => ({
     ...it,
     folders: folderMap
@@ -90,23 +89,23 @@ const TAB_ITEM_SQL = (gpWhere, ugWhere) => `
   JOIN artists a ON a.id = s.artist_id
   ${ugWhere || ""}`;
 
-function fetchAllTabItems() {
-  const rows = db.prepare(TAB_ITEM_SQL("", "")).all();
-  return attachTabFlags(rows);
+async function fetchAllTabItems() {
+  const items = await rows(TAB_ITEM_SQL("", ""));
+  return attachTabFlags(items);
 }
 
-function fetchFolderTabItems(folderId) {
+async function fetchFolderTabItems(folderId) {
   const gpWhere = "WHERE EXISTS (SELECT 1 FROM folder_items fi WHERE fi.folder_id = ? AND fi.kind = 'gp' AND fi.tab_id = t.id)";
   const ugWhere = "WHERE EXISTS (SELECT 1 FROM folder_items fi WHERE fi.folder_id = ? AND fi.kind = 'ug' AND fi.tab_id = u.id)";
-  const rows = db.prepare(TAB_ITEM_SQL(gpWhere, ugWhere)).all(folderId, folderId);
-  return attachTabFlags(rows);
+  const items = await rows(TAB_ITEM_SQL(gpWhere, ugWhere), [folderId, folderId]);
+  return attachTabFlags(items);
 }
 
-function fetchFavoriteTabItems() {
+async function fetchFavoriteTabItems() {
   const gpWhere = "WHERE EXISTS (SELECT 1 FROM favorites f WHERE f.kind = 'tab' AND f.tab_kind = 'gp' AND f.ref_id = t.id)";
   const ugWhere = "WHERE EXISTS (SELECT 1 FROM favorites f WHERE f.kind = 'tab' AND f.tab_kind = 'ug' AND f.ref_id = u.id)";
-  const rows = db.prepare(TAB_ITEM_SQL(gpWhere, ugWhere)).all();
-  return attachTabFlags(rows);
+  const items = await rows(TAB_ITEM_SQL(gpWhere, ugWhere));
+  return attachTabFlags(items);
 }
 
 function isTabExt(name) {
@@ -122,53 +121,51 @@ function walk(dir, out) {
   return out;
 }
 
-function registerFile(absPath, filename) {
+async function registerFile(absPath, filename) {
   const ext = path.extname(filename).toLowerCase();
   const size = fs.statSync(absPath).size;
   const digest = sha256(fs.readFileSync(absPath));
   const rel = path.relative(ROOT_DIR, absPath);
-  const info = db
-    .prepare("SELECT id, status FROM files WHERE sha256 = ?")
-    .get(digest);
+  const info = await one("SELECT id, status FROM files WHERE sha256 = ?", [digest]);
   if (info) return { id: info.id, status: info.status, duplicate: true };
-  const result = db
-    .prepare(
-      "INSERT INTO files (sha256, filename, ext, path, size, status) VALUES (?, ?, ?, ?, ?, 'pending')"
-    )
-    .run(digest, filename, ext, rel, size);
-  return { id: result.lastInsertRowid, status: "pending", duplicate: false };
+  const [result] = await q(
+    "INSERT INTO files (sha256, filename, ext, path, size, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+    [digest, filename, ext, rel, size]
+  );
+  return { id: result.insertId, status: "pending", duplicate: false };
 }
 
-app.get("/api/artists", (req, res) => {
+app.get("/api/artists", async (req, res) => {
   try {
-    const q = (req.query.q || "").trim();
-    const rows = q
-      ? db.prepare(
+    const qv = (req.query.q || "").trim();
+    const items = qv
+      ? await rows(
           `SELECT a.id, a.name, a.slug, COUNT(DISTINCT s.id) AS song_count
            FROM artists a
            JOIN songs s ON s.artist_id = a.id
            WHERE a.name LIKE ?
            GROUP BY a.id
-           ORDER BY a.name COLLATE NOCASE`
-        ).all(`%${q}%`)
-      : db.prepare(
+           ORDER BY a.name`,
+          [`%${qv}%`]
+        )
+      : await rows(
           `SELECT a.id, a.name, a.slug, COUNT(DISTINCT s.id) AS song_count
            FROM artists a
            JOIN songs s ON s.artist_id = a.id
            GROUP BY a.id
-           ORDER BY a.name COLLATE NOCASE`
-        ).all();
-    res.json({ items: rows });
+           ORDER BY a.name`
+        );
+    res.json({ items });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/artists/:id/songs", (req, res) => {
+app.get("/api/artists/:id/songs", async (req, res) => {
   try {
-    const artist = db.prepare("SELECT id, name FROM artists WHERE id = ?").get(req.params.id);
+    const artist = await one("SELECT id, name FROM artists WHERE id = ?", [req.params.id]);
     if (!artist) return res.status(404).json({ error: "artist not found" });
-    const songs = db.prepare(
+    const songs = await rows(
       `SELECT s.id, s.title,
               (SELECT COUNT(*) FROM tabs t WHERE t.song_id = s.id) +
               (SELECT COUNT(*) FROM ug_tabs u WHERE u.song_id = s.id) AS tab_count,
@@ -177,14 +174,16 @@ app.get("/api/artists/:id/songs", (req, res) => {
        LEFT JOIN tabs t ON t.song_id = s.id
        WHERE s.artist_id = ?
        GROUP BY s.id
-       ORDER BY s.title COLLATE NOCASE`
-    ).all(req.params.id);
+       ORDER BY s.title`,
+      [req.params.id]
+    );
     console.log(`[artist-songs] id=${req.params.id} artist=${JSON.stringify(artist)} -> ${songs.length} songs`);
-    const artistFavorited = !!db
-      .prepare("SELECT id FROM favorites WHERE kind = 'artist' AND ref_id = ? AND tab_kind = ''")
-      .get(artist.id);
+    const artistFavorited = !!(await one(
+      "SELECT id FROM favorites WHERE kind = 'artist' AND ref_id = ? AND tab_kind = ''",
+      [artist.id]
+    ));
     const favSongs = new Set(
-      db.prepare("SELECT ref_id FROM favorites WHERE kind = 'song'").all().map((r) => r.ref_id)
+      (await rows("SELECT ref_id FROM favorites WHERE kind = 'song'")).map((r) => r.ref_id)
     );
     res.json({
       artist: { ...artist, favorited: artistFavorited },
@@ -196,35 +195,38 @@ app.get("/api/artists/:id/songs", (req, res) => {
   }
 });
 
-app.get("/api/songs/:id", (req, res) => {
+app.get("/api/songs/:id", async (req, res) => {
   try {
-    const song = db.prepare(
+    const song = await one(
       `SELECT s.id, s.title, a.id AS artist_id, a.name AS artist
        FROM songs s
        JOIN artists a ON a.id = s.artist_id
-       WHERE s.id = ?`
-    ).get(req.params.id);
+       WHERE s.id = ?`,
+      [req.params.id]
+    );
     if (!song) return res.status(404).json({ error: "song not found" });
-    const tabs = db.prepare(
+    const tabs = (await rows(
       `SELECT t.id, t.title, t.album, t.tempo, t.gp_version, t.measures,
               t.capo, t.tunings, t.tracks, f.id AS file_id, f.filename,
               f.ext, f.size, 'gp' AS kind
        FROM tabs t
        JOIN files f ON f.id = t.file_id
        WHERE t.song_id = ?
-       ORDER BY t.title COLLATE NOCASE`
-    ).all(req.params.id).map((r) => ({
+       ORDER BY t.title`,
+      [req.params.id]
+    )).map((r) => ({
       ...r,
-      tunings: r.tunings ? JSON.parse(r.tunings) : [],
-      tracks: r.tracks ? JSON.parse(r.tracks) : [],
+      tunings: parseJsonField(r.tunings),
+      tracks: parseJsonField(r.tracks),
     }));
-    const ugTabs = db.prepare(
+    const ugTabs = (await rows(
       `SELECT u.id, u.title, u.ug_type, u.rating, u.votes, u.version,
               u.difficulty, u.url, 'ug' AS kind
        FROM ug_tabs u
        WHERE u.song_id = ?
-       ORDER BY u.rating DESC`
-    ).all(req.params.id).map((r) => ({
+       ORDER BY u.rating DESC`,
+      [req.params.id]
+    )).map((r) => ({
       ...r,
       filename: null,
       ext: null,
@@ -237,26 +239,27 @@ app.get("/api/songs/:id", (req, res) => {
       tunings: [],
       tracks: [],
     }));
-    const favorited = !!db
-      .prepare("SELECT id FROM favorites WHERE kind = 'song' AND ref_id = ? AND tab_kind = ''")
-      .get(song.id);
-    res.json({ song: { ...song, favorited }, items: attachTabFlags([...ugTabs, ...tabs]) });
+    const favorited = !!(await one(
+      "SELECT id FROM favorites WHERE kind = 'song' AND ref_id = ? AND tab_kind = ''",
+      [song.id]
+    ));
+    res.json({ song: { ...song, favorited }, items: await attachTabFlags([...ugTabs, ...tabs]) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/tabs/all", (req, res) => {
+app.get("/api/tabs/all", async (_req, res) => {
   try {
-    res.json({ items: fetchAllTabItems() });
+    res.json({ items: await fetchAllTabItems() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/tabs/:id", (req, res) => {
+app.get("/api/tabs/:id", async (req, res) => {
   try {
-    const row = db.prepare(
+    const row = await one(
       `SELECT t.id, t.title, t.album, t.tempo, t.gp_version, t.measures,
               t.capo, t.tunings, t.tracks, t.created_at,
               f.id AS file_id, f.filename, f.ext, f.size, f.path,
@@ -266,28 +269,30 @@ app.get("/api/tabs/:id", (req, res) => {
        JOIN files f ON f.id = t.file_id
        JOIN songs s ON s.id = t.song_id
        JOIN artists a ON a.id = s.artist_id
-       WHERE t.id = ?`
-    ).get(req.params.id);
+       WHERE t.id = ?`,
+      [req.params.id]
+    );
     if (!row) return res.status(404).json({ error: "tab not found" });
-    const flagged = attachTabFlags([
+    const flagged = (await attachTabFlags([
       {
         ...row,
         kind: "gp",
-        tunings: row.tunings ? JSON.parse(row.tunings) : [],
-        tracks: row.tracks ? JSON.parse(row.tracks) : [],
+        tunings: parseJsonField(row.tunings),
+        tracks: parseJsonField(row.tracks),
       },
-    ])[0];
+    ]))[0];
     res.json(flagged);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/tabs/:id/file", (req, res) => {
+app.get("/api/tabs/:id/file", async (req, res) => {
   try {
-    const row = db.prepare(
-      "SELECT f.path, f.filename FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?"
-    ).get(req.params.id);
+    const row = await one(
+      "SELECT f.path, f.filename FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?",
+      [req.params.id]
+    );
     if (!row || !row.path) return res.status(404).json({ error: "tab not found" });
     const full = path.join(ROOT_DIR, row.path);
     if (!fs.existsSync(full)) return res.status(404).json({ error: "file missing on disk" });
@@ -297,11 +302,12 @@ app.get("/api/tabs/:id/file", (req, res) => {
   }
 });
 
-app.get("/api/tabs/:id/text", (req, res) => {
+app.get("/api/tabs/:id/text", async (req, res) => {
   try {
-    const row = db.prepare(
-      "SELECT f.path FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?"
-    ).get(req.params.id);
+    const row = await one(
+      "SELECT f.path FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?",
+      [req.params.id]
+    );
     if (!row || !row.path) return res.status(404).json({ error: "tab not found" });
     const full = path.join(ROOT_DIR, row.path);
     if (!fs.existsSync(full)) return res.status(404).json({ error: "file missing on disk" });
@@ -315,11 +321,12 @@ app.get("/api/tabs/:id/text", (req, res) => {
 
 // GP drum bridge: drum-track candidates, and format-0 GM-ch10 MIDI export
 // (feed the result straight into drum_web's import).
-app.get("/api/tabs/:id/drums", (req, res) => {
+app.get("/api/tabs/:id/drums", async (req, res) => {
   try {
-    const row = db.prepare(
-      "SELECT f.path, f.filename FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?"
-    ).get(req.params.id);
+    const row = await one(
+      "SELECT f.path, f.filename FROM tabs t JOIN files f ON f.id = t.file_id WHERE t.id = ?",
+      [req.params.id]
+    );
     if (!row || !row.path) return res.status(404).json({ error: "tab not found" });
     const full = path.join(ROOT_DIR, row.path);
     if (!fs.existsSync(full)) return res.status(404).json({ error: "file missing on disk" });
@@ -378,11 +385,9 @@ app.get("/api/ug/search", async (req, res) => {
     const ugIds = result.items.map((i) => i.id).filter((id) => id != null);
     const importedIds = new Map();
     if (ugIds.length) {
-      const placeholders = ugIds.map(() => "?").join(",");
-      const rows = db
-        .prepare(`SELECT ug_id, id FROM ug_tabs WHERE ug_id IN (${placeholders})`)
-        .all(...ugIds);
-      for (const r of rows) importedIds.set(Number(r.ug_id), r.id);
+      // mysql2 expands JS arrays into a parenthesized VALUES list
+      const found = await rows("SELECT ug_id, id FROM ug_tabs WHERE ug_id IN (?)", [ugIds]);
+      for (const r of found) importedIds.set(Number(r.ug_id), r.id);
     }
     result.items = result.items.map((i) => ({
       ...i,
@@ -400,25 +405,26 @@ app.post("/api/ug/import", async (req, res) => {
     const url = (req.body && req.body.url || "").trim();
     if (!url) return res.status(400).json({ error: "url is required" });
     const ug = await fetchUgTab(url);
-    const artistId = upsertArtist(db, ug.artist);
-    const songId = upsertSong(db, artistId, ug.song);
-    const existing = db.prepare("SELECT id FROM ug_tabs WHERE ug_id = ?").get(ug.id);
+    const artistId = await upsertArtist(ug.artist);
+    const songId = await upsertSong(artistId, ug.song);
+    const existing = await one("SELECT id FROM ug_tabs WHERE ug_id = ?", [ug.id]);
     if (existing) {
       return res.json({ id: existing.id, kind: "ug", duplicate: true, song_id: songId });
     }
-    const result = db.prepare(
+    const [result] = await q(
       `INSERT INTO ug_tabs (ug_id, song_id, title, ug_type, rating, votes, version, difficulty, url, content)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(ug.id, songId, ug.title, ug.type, ug.rating, ug.votes, ug.version, ug.difficulty, ug.url, ug.content);
-    res.json({ id: result.lastInsertRowid, kind: "ug", duplicate: false, song_id: songId });
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ug.id, songId, ug.title, ug.type, ug.rating, ug.votes, ug.version, ug.difficulty, ug.url, ug.content]
+    );
+    res.json({ id: result.insertId, kind: "ug", duplicate: false, song_id: songId });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
 });
 
-app.get("/api/ug/tabs/:id", (req, res) => {
+app.get("/api/ug/tabs/:id", async (req, res) => {
   try {
-    const row = db.prepare(
+    const row = await one(
       `SELECT u.id, u.title, u.ug_type, u.rating, u.votes, u.version,
               u.difficulty, u.url, u.content, u.created_at,
               a.id AS artist_id, a.name AS artist,
@@ -426,18 +432,19 @@ app.get("/api/ug/tabs/:id", (req, res) => {
        FROM ug_tabs u
        JOIN songs s ON s.id = u.song_id
        JOIN artists a ON a.id = s.artist_id
-       WHERE u.id = ?`
-    ).get(req.params.id);
+       WHERE u.id = ?`,
+      [req.params.id]
+    );
     if (!row) return res.status(404).json({ error: "tab not found" });
-    res.json(attachTabFlags([{ ...row, kind: "ug" }])[0]);
+    res.json((await attachTabFlags([{ ...row, kind: "ug" }]))[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/ug/tabs/:id/text", (req, res) => {
+app.get("/api/ug/tabs/:id/text", async (req, res) => {
   try {
-    const row = db.prepare("SELECT content FROM ug_tabs WHERE id = ?").get(req.params.id);
+    const row = await one("SELECT content FROM ug_tabs WHERE id = ?", [req.params.id]);
     if (!row) return res.status(404).json({ error: "tab not found" });
     res.type("text/plain").send(row.content);
   } catch (err) {
@@ -445,111 +452,110 @@ app.get("/api/ug/tabs/:id/text", (req, res) => {
   }
 });
 
-app.get("/api/folders", (req, res) => {
+app.get("/api/folders", async (_req, res) => {
   try {
-    const items = db.prepare(
+    const items = await rows(
       `SELECT f.id, f.name,
               (SELECT COUNT(*) FROM folder_items fi WHERE fi.folder_id = f.id) AS tab_count
        FROM folders f
-       ORDER BY f.name COLLATE NOCASE`
-    ).all();
+       ORDER BY f.name`
+    );
     res.json({ items });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post("/api/folders", (req, res) => {
+app.post("/api/folders", async (req, res) => {
   try {
     const name = String((req.body && req.body.name) || "").trim();
     if (!name) return res.status(400).json({ error: "name is required" });
-    const existing = db.prepare("SELECT id FROM folders WHERE name = ?").get(name);
+    const existing = await one("SELECT id FROM folders WHERE name = ?", [name]);
     if (existing) return res.status(409).json({ error: "folder already exists" });
-    const result = db.prepare("INSERT INTO folders (name) VALUES (?)").run(name);
-    res.json({ id: result.lastInsertRowid, name });
+    const [result] = await q("INSERT INTO folders (name) VALUES (?)", [name]);
+    res.json({ id: result.insertId, name });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.patch("/api/folders/:id", (req, res) => {
+app.patch("/api/folders/:id", async (req, res) => {
   try {
     const name = String((req.body && req.body.name) || "").trim();
     if (!name) return res.status(400).json({ error: "name is required" });
-    const folder = db.prepare("SELECT id FROM folders WHERE id = ?").get(req.params.id);
+    const folder = await one("SELECT id FROM folders WHERE id = ?", [req.params.id]);
     if (!folder) return res.status(404).json({ error: "folder not found" });
-    const clash = db.prepare("SELECT id FROM folders WHERE name = ? AND id != ?").get(name, folder.id);
+    const clash = await one("SELECT id FROM folders WHERE name = ? AND id != ?", [name, folder.id]);
     if (clash) return res.status(409).json({ error: "folder already exists" });
-    db.prepare("UPDATE folders SET name = ? WHERE id = ?").run(name, folder.id);
+    await q("UPDATE folders SET name = ? WHERE id = ?", [name, folder.id]);
     res.json({ id: Number(folder.id), name });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.delete("/api/folders/:id", (req, res) => {
+app.delete("/api/folders/:id", async (req, res) => {
   try {
-    const result = db.prepare("DELETE FROM folders WHERE id = ?").run(req.params.id);
-    if (!result.changes) return res.status(404).json({ error: "folder not found" });
+    const [result] = await q("DELETE FROM folders WHERE id = ?", [req.params.id]);
+    if (!result.affectedRows) return res.status(404).json({ error: "folder not found" });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/folders/:id", (req, res) => {
+app.get("/api/folders/:id", async (req, res) => {
   try {
-    const folder = db.prepare(
+    const folder = await one(
       `SELECT f.id, f.name,
               (SELECT COUNT(*) FROM folder_items fi WHERE fi.folder_id = f.id) AS tab_count
-       FROM folders f WHERE f.id = ?`
-    ).get(req.params.id);
+       FROM folders f WHERE f.id = ?`,
+      [req.params.id]
+    );
     if (!folder) return res.status(404).json({ error: "folder not found" });
-    res.json({ folder, items: fetchFolderTabItems(folder.id) });
+    res.json({ folder, items: await fetchFolderTabItems(folder.id) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post("/api/folders/:id/items", (req, res) => {
+app.post("/api/folders/:id/items", async (req, res) => {
   try {
-    const folder = db.prepare("SELECT id FROM folders WHERE id = ?").get(req.params.id);
+    const folder = await one("SELECT id FROM folders WHERE id = ?", [req.params.id]);
     if (!folder) return res.status(404).json({ error: "folder not found" });
     const kind = req.body && req.body.kind === "ug" ? "ug" : "gp";
     const tabId = Number(req.body && req.body.tab_id);
     if (!tabId) return res.status(400).json({ error: "tab_id is required" });
-    db.prepare("INSERT OR IGNORE INTO folder_items (folder_id, kind, tab_id) VALUES (?, ?, ?)").run(
-      folder.id, kind, tabId
-    );
+    await q("INSERT IGNORE INTO folder_items (folder_id, kind, tab_id) VALUES (?, ?, ?)",
+      [folder.id, kind, tabId]);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.delete("/api/folders/:id/items/:kind/:tabId", (req, res) => {
+app.delete("/api/folders/:id/items/:kind/:tabId", async (req, res) => {
   try {
     const kind = req.params.kind === "ug" ? "ug" : "gp";
-    db.prepare("DELETE FROM folder_items WHERE folder_id = ? AND kind = ? AND tab_id = ?").run(
-      req.params.id, kind, Number(req.params.tabId)
-    );
+    await q("DELETE FROM folder_items WHERE folder_id = ? AND kind = ? AND tab_id = ?",
+      [req.params.id, kind, Number(req.params.tabId)]);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/favorites", (req, res) => {
+app.get("/api/favorites", async (_req, res) => {
   try {
-    const artists = db.prepare(
+    const artists = await rows(
       `SELECT a.id, a.name
        FROM favorites f JOIN artists a ON a.id = f.ref_id
        WHERE f.kind = 'artist'
-       ORDER BY a.name COLLATE NOCASE`
-    ).all();
-    const songs = db.prepare(
+       ORDER BY a.name`
+    );
+    const songs = (await rows(
       `SELECT s.id, s.title, a.id AS artist_id, a.name AS artist,
-              (SELECT GROUP_CONCAT(f.name, '||') FROM (
+              (SELECT GROUP_CONCAT(f.name SEPARATOR '||') FROM (
                  SELECT DISTINCT f2.name AS name FROM folders f2
                  WHERE EXISTS (
                    SELECT 1 FROM folder_items fi
@@ -566,18 +572,18 @@ app.get("/api/favorites", (req, res) => {
        JOIN songs s ON s.id = fv.ref_id
        JOIN artists a ON a.id = s.artist_id
        WHERE fv.kind = 'song'
-       ORDER BY a.name COLLATE NOCASE, s.title COLLATE NOCASE`
-    ).all().map((r) => ({
+       ORDER BY a.name, s.title`
+    )).map((r) => ({
       ...r,
       folders: r.folders ? r.folders.split("||") : [],
     }));
-    res.json({ artists, songs, tabs: fetchFavoriteTabItems() });
+    res.json({ artists, songs, tabs: await fetchFavoriteTabItems() });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post("/api/favorites", (req, res) => {
+app.post("/api/favorites", async (req, res) => {
   try {
     const kind = req.body && req.body.kind;
     if (!["artist", "song", "tab"].includes(kind)) {
@@ -586,30 +592,28 @@ app.post("/api/favorites", (req, res) => {
     const refId = Number(req.body && req.body.ref_id);
     if (!refId) return res.status(400).json({ error: "ref_id is required" });
     const tabKind = kind === "tab" ? (req.body.tab_kind === "ug" ? "ug" : "gp") : "";
-    const existing = db
-      .prepare("SELECT id FROM favorites WHERE kind = ? AND ref_id = ? AND tab_kind = ?")
-      .get(kind, refId, tabKind);
+    const existing = await one(
+      "SELECT id FROM favorites WHERE kind = ? AND ref_id = ? AND tab_kind = ?",
+      [kind, refId, tabKind]
+    );
     if (existing) {
-      db.prepare("DELETE FROM favorites WHERE id = ?").run(existing.id);
+      await q("DELETE FROM favorites WHERE id = ?", [existing.id]);
       return res.json({ active: false });
     }
-    db.prepare("INSERT INTO favorites (kind, ref_id, tab_kind) VALUES (?, ?, ?)").run(
-      kind, refId, tabKind
-    );
+    await q("INSERT INTO favorites (kind, ref_id, tab_kind) VALUES (?, ?, ?)",
+      [kind, refId, tabKind]);
     res.json({ active: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/favorites/ids", (req, res) => {
+app.get("/api/favorites/ids", async (_req, res) => {
   try {
-    const rows = db.prepare(
-      "SELECT kind, ref_id, tab_kind FROM favorites"
-    ).all();
-    const artists = rows.filter((r) => r.kind === "artist").map((r) => r.ref_id);
-    const songs = rows.filter((r) => r.kind === "song").map((r) => r.ref_id);
-    const tabs = rows
+    const all = await rows("SELECT kind, ref_id, tab_kind FROM favorites");
+    const artists = all.filter((r) => r.kind === "artist").map((r) => r.ref_id);
+    const songs = all.filter((r) => r.kind === "song").map((r) => r.ref_id);
+    const tabs = all
       .filter((r) => r.kind === "tab")
       .map((r) => ({ id: r.ref_id, kind: r.tab_kind }));
     res.json({ artists, songs, tabs });
@@ -618,33 +622,53 @@ app.get("/api/favorites/ids", (req, res) => {
   }
 });
 
-app.get("/api/search", (req, res) => {
+app.get("/api/search", async (req, res) => {
   try {
-    const q = (req.query.q || "").trim();
-    if (!q) return res.json({ items: [] });
-    const rows = db.prepare(
-      `SELECT f.rank, t.id, t.title, a.name AS artist, t.album, a.id AS artist_id,
-              a.slug AS artist_slug, s.id AS song_id
-       FROM tabs_fts f
-       JOIN tabs t ON t.id = f.rowid
-       JOIN songs s ON s.id = t.song_id
-       JOIN artists a ON a.id = s.artist_id
-       WHERE tabs_fts MATCH ?
-       ORDER BY f.rank
-       LIMIT 50`
-    ).all(q.replace(/"/g, "") + "*").map((r) => ({
-      ...r,
-      artist: r.artist,
-    }));
-    const ugRows = db.prepare(
+    const qv = (req.query.q || "").trim();
+    if (!qv) return res.json({ items: [] });
+    const tokens = qv.replace(/["+\-*<>()~]/g, " ").split(/\s+/).filter(Boolean);
+    const allLong = tokens.length > 0 && tokens.every((t) => t.length >= 4);
+    let items = [];
+    if (allLong) {
+      // InnoDB FULLTEXT: prefix-match each token in boolean mode
+      const match = tokens.map((t) => `+${t}*`).join(" ");
+      items = await rows(
+        `SELECT t.id, t.title, a.name AS artist, t.album, a.id AS artist_id,
+                a.slug AS artist_slug, s.id AS song_id,
+                MATCH(f.title, f.artist, f.album) AGAINST (? IN BOOLEAN MODE) AS score
+         FROM tabs_search f
+         JOIN tabs t ON t.id = f.tab_id
+         JOIN songs s ON s.id = t.song_id
+         JOIN artists a ON a.id = s.artist_id
+         WHERE MATCH(f.title, f.artist, f.album) AGAINST (? IN BOOLEAN MODE)
+         ORDER BY score DESC
+         LIMIT 50`,
+        [match, match]
+      );
+    } else {
+      // short tokens: InnoDB ignores <4-char words — plain LIKE fallback
+      items = await rows(
+        `SELECT t.id, t.title, a.name AS artist, t.album, a.id AS artist_id,
+                a.slug AS artist_slug, s.id AS song_id
+         FROM tabs t
+         JOIN songs s ON s.id = t.song_id
+         JOIN artists a ON a.id = s.artist_id
+         WHERE t.title LIKE ? OR a.name LIKE ? OR t.album LIKE ?
+         ORDER BY t.title
+         LIMIT 50`,
+        [`%${qv}%`, `%${qv}%`, `%${qv}%`]
+      );
+    }
+    const ugRows = (await rows(
       `SELECT u.id, u.title, u.ug_type, u.rating, u.votes,
               a.name AS artist, a.id AS artist_id, s.id AS song_id
        FROM ug_tabs u
        JOIN songs s ON s.id = u.song_id
        JOIN artists a ON a.id = s.artist_id
        WHERE s.title LIKE ? OR a.name LIKE ?
-       LIMIT 20`
-    ).all(`%${q}%`, `%${q}%`).map((r) => ({
+       LIMIT 20`,
+      [`%${qv}%`, `%${qv}%`]
+    )).map((r) => ({
       id: r.id,
       title: r.title,
       artist: r.artist,
@@ -657,13 +681,13 @@ app.get("/api/search", (req, res) => {
       ug_rating: r.rating,
       ug_votes: r.votes,
     }));
-    res.json({ items: [...ugRows, ...rows] });
+    res.json({ items: [...ugRows, ...items] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post("/api/import/scan", (req, res) => {
+app.post("/api/import/scan", async (req, res) => {
   try {
     const dir = (req.body.dir || "").trim();
     if (!dir) return res.status(400).json({ error: "dir is required" });
@@ -674,7 +698,7 @@ app.post("/api/import/scan", (req, res) => {
     let added = 0;
     let duplicates = 0;
     for (const f of files) {
-      const result = registerFile(f, path.basename(f));
+      const result = await registerFile(f, path.basename(f));
       if (result.duplicate) duplicates++;
       else added++;
     }
@@ -684,7 +708,7 @@ app.post("/api/import/scan", (req, res) => {
   }
 });
 
-app.post("/api/import/upload", upload.array("files"), (req, res) => {
+app.post("/api/import/upload", upload.array("files"), async (req, res) => {
   try {
     const files = req.files || [];
     const results = [];
@@ -702,19 +726,18 @@ app.post("/api/import/upload", upload.array("files"), (req, res) => {
       }
       fs.writeFileSync(target, f.buffer);
       const digest = sha256(f.buffer);
-      const existing = db.prepare("SELECT id, status FROM files WHERE sha256 = ?").get(digest);
+      const existing = await one("SELECT id, status FROM files WHERE sha256 = ?", [digest]);
       if (existing) {
         fs.unlinkSync(target);
         results.push({ filename: safe, duplicate: true, status: existing.status });
         continue;
       }
       const relTarget = path.relative(ROOT_DIR, target);
-      const result = db
-        .prepare(
-          "INSERT INTO files (sha256, filename, ext, path, size, status) VALUES (?, ?, ?, ?, ?, 'pending')"
-        )
-        .run(digest, safe, path.extname(safe), relTarget, f.size);
-      results.push({ filename: safe, id: result.lastInsertRowid, status: "pending", duplicate: false });
+      const [result] = await q(
+        "INSERT INTO files (sha256, filename, ext, path, size, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+        [digest, safe, path.extname(safe), relTarget, f.size]
+      );
+      results.push({ filename: safe, id: result.insertId, status: "pending", duplicate: false });
     }
     res.json({ uploaded: results.length, results });
   } catch (err) {
@@ -722,53 +745,53 @@ app.post("/api/import/upload", upload.array("files"), (req, res) => {
   }
 });
 
-app.post("/api/import/index", (req, res) => {
+app.post("/api/import/index", async (req, res) => {
   try {
     const batch = req.body && req.body.limit ? Math.min(parseInt(req.body.limit, 10), 5000) : BATCH_SIZE;
     const folderId = req.body && req.body.folder_id ? Number(req.body.folder_id) : 0;
-    if (folderId && !db.prepare("SELECT id FROM folders WHERE id = ?").get(folderId)) {
+    if (folderId && !(await one("SELECT id FROM folders WHERE id = ?", [folderId]))) {
       return res.status(404).json({ error: "folder not found" });
     }
-    const pending = db.prepare("SELECT * FROM files WHERE status = 'pending' LIMIT ?").all(batch);
+    const pending = await rows("SELECT * FROM files WHERE status = 'pending' LIMIT ?", [batch]);
     let ok = 0;
     let failed = 0;
     const errors = [];
-    const addToFolder = folderId
-      ? db.prepare("INSERT OR IGNORE INTO folder_items (folder_id, kind, tab_id) VALUES (?, 'gp', ?)")
-      : null;
     for (const fileRow of pending) {
       try {
         const full = path.join(ROOT_DIR, fileRow.path);
         if (!fs.existsSync(full)) throw new Error("file missing on disk");
-        const indexed = indexFile(db, fileRow, fs.readFileSync(full));
-        if (addToFolder) addToFolder.run(folderId, indexed.tabId);
+        const indexed = await indexFile(fileRow, fs.readFileSync(full));
+        if (folderId) {
+          await q("INSERT IGNORE INTO folder_items (folder_id, kind, tab_id) VALUES (?, 'gp', ?)",
+            [folderId, indexed.tabId]);
+        }
         ok++;
       } catch (err) {
         failed++;
         errors.push({ filename: fileRow.filename, error: err.message });
-        db.prepare("UPDATE files SET status = 'error', error = ? WHERE id = ?").run(
-          err.message, fileRow.id
-        );
+        await q("UPDATE files SET status = 'error', error = ? WHERE id = ?",
+          [err.message, fileRow.id]);
       }
     }
-    res.json({ processed: pending.length, ok, failed, remaining: db.prepare("SELECT COUNT(*) AS c FROM files WHERE status = 'pending'").get().c, errors: errors.slice(0, 20) });
+    const remaining = (await one("SELECT COUNT(*) AS c FROM files WHERE status = 'pending'")).c;
+    res.json({ processed: pending.length, ok, failed, remaining, errors: errors.slice(0, 20) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.get("/api/import/status", (_req, res) => {
+app.get("/api/import/status", async (_req, res) => {
   try {
-    const count = (status) =>
-      db.prepare("SELECT COUNT(*) AS c FROM files WHERE status = ?").get(status).c;
+    const count = async (status) =>
+      (await one("SELECT COUNT(*) AS c FROM files WHERE status = ?", [status])).c;
     res.json({
-      pending: count("pending"),
-      indexed: count("indexed"),
-      error: count("error"),
-      total: db.prepare("SELECT COUNT(*) AS c FROM files").get().c,
-      artists: db.prepare("SELECT COUNT(*) AS c FROM artists").get().c,
-      songs: db.prepare("SELECT COUNT(*) AS c FROM songs").get().c,
-      tabs: db.prepare("SELECT COUNT(*) AS c FROM tabs").get().c,
+      pending: await count("pending"),
+      indexed: await count("indexed"),
+      error: await count("error"),
+      total: (await one("SELECT COUNT(*) AS c FROM files")).c,
+      artists: (await one("SELECT COUNT(*) AS c FROM artists")).c,
+      songs: (await one("SELECT COUNT(*) AS c FROM songs")).c,
+      tabs: (await one("SELECT COUNT(*) AS c FROM tabs")).c,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -787,54 +810,84 @@ app.use("/api/library", (req, res, next) => {
   }
   next();
 });
-app.get("/api/library/stats", (_req, res) =>
-  res.json({ ok: true, ...library.stats() }));
-app.get("/api/library/search", (req, res) => {
+app.get("/api/library/stats", async (_req, res) =>
+  res.json({ ok: true, ...(await library.stats()) }));
+app.get("/api/library/search", async (req, res) => {
   try {
-    const q = { ...req.query };
-    for (const k of ["instr", "noinstr"]) q[k] = [].concat(req.query[k] || []);
-    res.json({ ok: true, ...library.search(q) });
+    const qs = { ...req.query };
+    for (const k of ["instr", "noinstr"]) qs[k] = [].concat(req.query[k] || []);
+    res.json({ ok: true, ...(await library.search(qs)) });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
-app.get("/api/library/item/:id/midi", (req, res) => {
+app.get("/api/library/item/:id/midi", async (req, res) => {
   try {
-    const midi = library.itemMidi(parseInt(req.params.id, 10));
+    const midi = await library.itemMidi(parseInt(req.params.id, 10));
     res.setHeader("Content-Type", "audio/midi");
     res.send(midi);
   } catch (err) { res.status(404).json({ error: err.message }); }
 });
-app.post("/api/library/scan", (req, res) => {
+app.get("/api/library/item/:id/notes", async (req, res) => {
+  try {
+    res.json({ ok: true,
+      ...(await library.itemNotes(parseInt(req.params.id, 10))) });
+  } catch (err) { res.status(404).json({ error: err.message }); }
+});
+app.post("/api/library/scan", async (req, res) => {
   try {
     const root = String(req.body.root || "").trim();
     const folders = Array.isArray(req.body.folders) && req.body.folders.length
       ? req.body.folders : null;
     const limit = parseInt(req.body.limit, 10) || 0;
-    const stats = library.scan(root, folders, limit,
+    const stats = await library.scan(root, folders, limit,
       (m) => console.log("[library] " + m));
     res.json({ ok: true, stats, root });
   } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
-app.get("/api/chords/qualities", (_req, res) => {
-  res.json(db.prepare(`SELECT DISTINCT quality FROM chords ORDER BY id`).all().map((r) => r.quality));
+app.get("/api/chords/qualities", async (_req, res) => {
+  res.json((await rows(`SELECT DISTINCT quality FROM chords ORDER BY id`)).map((r) => r.quality));
 });
 
-app.get("/api/chords", (req, res) => {
-  const { q, quality } = req.query;
+app.get("/api/chords", async (req, res) => {
+  const { q: qs, quality } = req.query;
   let sql = `SELECT id, root, quality, name, notes, base_fret, frets FROM chords WHERE 1=1`;
   const params = [];
   if (quality) {
     sql += ` AND quality = ?`;
     params.push(String(quality));
   }
-  if (q) {
+  if (qs) {
     sql += ` AND (name LIKE ? OR notes LIKE ?)`;
-    params.push(`%${q}%`, `%${q}%`);
+    params.push(`%${qs}%`, `%${qs}%`);
   }
   sql += ` ORDER BY id`;
-  res.json(db.prepare(sql).all(...params));
+  res.json(await rows(sql, params));
 });
 
-app.listen(PORT, () => {
-  console.log(`Tabs API listening on http://localhost:${PORT}`);
-});
+// Static SPA — serve the built Angular app (web/dist) from this same server,
+// so production is ONE process. Dev keeps `ng serve` + proxy on :4200.
+const WEB_DIST = path.join(ROOT_DIR, "web", "dist", "tabs-web");
+const WEB_BROWSER = path.join(WEB_DIST, "browser"); // @angular/build layout
+const webRoot = fs.existsSync(WEB_BROWSER) ? WEB_BROWSER : WEB_DIST;
+if (fs.existsSync(path.join(webRoot, "index.html"))) {
+  app.use(express.static(webRoot));
+  // SPA fallback: everything not caught by an /api route serves index.html,
+  // so Angular routes (/patterns, /tab/3, …) survive a page refresh.
+  app.get(/^\/(?!api\/).*/, (_req, res) => {
+    res.sendFile(path.join(webRoot, "index.html"));
+  });
+} else {
+  console.log("[web] no build found in web/dist — serving API only (run `ng build` in web/)");
+}
+
+applySchema()
+  .then(() => seedChords())
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Tabs API (MySQL) listening on http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("[db] boot failed:", err.message);
+    process.exit(1);
+  });

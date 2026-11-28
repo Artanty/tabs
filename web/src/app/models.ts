@@ -1,3 +1,26 @@
+export interface LibraryStats {
+  ok: boolean;
+  total: number;
+  folders: { folder: string; patterns: number }[];
+}
+
+export interface LibraryItem {
+  id: number;
+  path: string;
+  folder: string;
+  bars: number;
+  tempo: number;
+  timeSig: string;
+  swing: number;
+  groove: Record<string, number>;
+}
+
+export interface LibrarySearchResult {
+  ok: boolean;
+  total: number;
+  items: LibraryItem[];
+}
+
 export interface Artist {
   id: number;
   name: string;

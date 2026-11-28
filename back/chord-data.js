@@ -1,3 +1,5 @@
+const { one, q } = require("./db");
+
 const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 const QUALITIES = {
@@ -175,12 +177,9 @@ function chordName(root, quality) {
   return NOTES[root] + QUALITIES[quality].label;
 }
 
-function seedChords(db) {
-  const { c } = db.prepare("SELECT COUNT(*) AS c FROM chords").get();
+async function seedChords() {
+  const { c } = await one("SELECT COUNT(*) AS c FROM chords");
   if (c > 0) return;
-  const insert = db.prepare(
-    `INSERT INTO chords (root, quality, name, notes, base_fret, frets) VALUES (?, ?, ?, ?, ?, ?)`
-  );
   const missing = [];
   for (let root = 0; root < 12; root++) {
     for (const quality of Object.keys(QUALITIES)) {
@@ -189,13 +188,9 @@ function seedChords(db) {
         missing.push(chordName(root, quality));
         continue;
       }
-      insert.run(
-        NOTES[root],
-        quality,
-        chordName(root, quality),
-        shape.notes.join(", "),
-        shape.baseFret,
-        shape.frets.join(",")
+      await q(
+        `INSERT IGNORE INTO chords (root, quality, name, notes, base_fret, frets) VALUES (?, ?, ?, ?, ?, ?)`,
+        [NOTES[root], quality, chordName(root, quality), shape.notes.join(", "), shape.baseFret, shape.frets.join(",")]
       );
     }
   }

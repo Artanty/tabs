@@ -1,4 +1,5 @@
 const { importer, Settings } = require("@coderline/alphatab");
+const { one, q } = require("./db");
 
 const ScoreLoader = importer.ScoreLoader;
 
@@ -59,56 +60,41 @@ function slugify(text) {
     .replace(/^-+|-+$/g, "");
 }
 
-function upsertArtist(db, name) {
+async function upsertArtist(name) {
   const clean = String(name || "Unknown Artist").trim();
   const slug = slugify(clean) || "unknown-artist";
-  db.prepare("INSERT OR IGNORE INTO artists (name, slug) VALUES (?, ?)").run(clean, slug);
-  return db.prepare("SELECT id FROM artists WHERE slug = ?").get(slug).id;
+  await q("INSERT IGNORE INTO artists (name, slug) VALUES (?, ?)", [clean, slug]);
+  return (await one("SELECT id FROM artists WHERE slug = ?", [slug])).id;
 }
 
-function upsertSong(db, artistId, title) {
+async function upsertSong(artistId, title) {
   const clean = String(title || "Untitled").trim();
-  db.prepare(
-    "INSERT OR IGNORE INTO songs (artist_id, title) VALUES (?, ?)"
-  ).run(artistId, clean);
-  return db.prepare(
-    "SELECT id FROM songs WHERE artist_id = ? AND title = ?"
-  ).get(artistId, clean).id;
+  await q("INSERT IGNORE INTO songs (artist_id, title) VALUES (?, ?)", [artistId, clean]);
+  return (await one("SELECT id FROM songs WHERE artist_id = ? AND title = ?", [artistId, clean])).id;
 }
 
-function indexFile(db, fileRow, bytes) {
+async function indexFile(fileRow, bytes) {
   const meta = extractMetadata(bytes);
-  const artistId = upsertArtist(db, meta.artist);
-  const songId = upsertSong(db, artistId, meta.title);
+  const artistId = await upsertArtist(meta.artist);
+  const songId = await upsertSong(artistId, meta.title);
 
-  db.prepare(
-    `INSERT OR IGNORE INTO tabs
+  await q(
+    `INSERT IGNORE INTO tabs
       (file_id, song_id, title, album, tempo, gp_version, measures, capo, tunings, tracks)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    fileRow.id,
-    songId,
-    meta.title,
-    meta.album,
-    meta.tempo,
-    detectGpVersion(bytes),
-    meta.measures,
-    meta.capo,
-    JSON.stringify(meta.tracks.map((t) => t.tunings)),
-    JSON.stringify(meta.tracks)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [fileRow.id, songId, meta.title, meta.album, meta.tempo, detectGpVersion(bytes),
+     meta.measures, meta.capo,
+     JSON.stringify(meta.tracks.map((t) => t.tunings)), JSON.stringify(meta.tracks)]
   );
 
-  db.prepare(
-    `INSERT INTO tabs_fts (rowid, title, artist, album) VALUES (?, ?, ?, ?)`
-  ).run(
-    db.prepare("SELECT id FROM tabs WHERE file_id = ?").get(fileRow.id).id,
-    meta.title || "",
-    meta.artist || "",
-    meta.album || ""
+  const { id: tabId } = await one("SELECT id FROM tabs WHERE file_id = ?", [fileRow.id]);
+  await q(
+    `INSERT IGNORE INTO tabs_search (tab_id, title, artist, album) VALUES (?, ?, ?, ?)`,
+    [tabId, meta.title || "", meta.artist || "", meta.album || ""]
   );
 
-  db.prepare("UPDATE files SET status = 'indexed', error = NULL WHERE id = ?").run(fileRow.id);
-  return { tabId: db.prepare("SELECT id FROM tabs WHERE file_id = ?").get(fileRow.id).id, meta };
+  await q("UPDATE files SET status = 'indexed', error = NULL WHERE id = ?", [fileRow.id]);
+  return { tabId, meta };
 }
 
 module.exports = { extractMetadata, detectGpVersion, indexFile, upsertArtist, upsertSong, slugify, parseScore };

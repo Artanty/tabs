@@ -1,0 +1,134 @@
+<section class="lib">
+  <h2>Pattern library</h2>
+  <div class="row">
+    <button type="button" class="scan" (click)="scan()">Scan a folder…</button>
+    <span class="dim">
+      @if (statsError) {
+        index unreachable
+      } @else if (stats) {
+        {{ stats.total }} patterns indexed
+      }
+    </span>
+  </div>
+
+  <h3>Search</h3>
+  <div class="row">
+    <input type="text" [(ngModel)]="q" placeholder="song or filename contains…" />
+    <label>folder
+      <select [(ngModel)]="folder">
+        <option value="">any</option>
+        @for (f of stats?.folders ?? []; track f.folder) {
+          <option [value]="f.folder">{{ f.folder }}</option>
+        }
+      </select>
+    </label>
+    <label>bpm
+      <input type="number" class="bpm" [(ngModel)]="bpmMin" placeholder="min" />–
+      <input type="number" class="bpm" [(ngModel)]="bpmMax" placeholder="max" />
+    </label>
+    <label>meter
+      <select [(ngModel)]="sig">
+        <option value="">any</option>
+        <option>4/4</option><option>3/4</option><option>6/8</option>
+        <option>5/4</option><option>7/8</option>
+      </select>
+    </label>
+    <label>feel
+      <select [(ngModel)]="swing">
+        <option value="">any</option>
+        <option value="straight">straight</option>
+        <option value="swing">swing</option>
+      </select>
+    </label>
+    <label>type
+      <select [(ngModel)]="fill">
+        <option value="">any</option>
+        <option value="groove">groove</option>
+        <option value="fill">fill</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="row instrs">
+    <span class="dim">must have:</span>
+    @for (i of instrs; track i) {
+      <button
+        type="button"
+        [class.must]="instrState[i] === 'must'"
+        [class.mustnot]="instrState[i] === 'mustnot'"
+        (click)="cycleInstr(i)"
+      >
+        {{ i }}
+      </button>
+    }
+    <span class="dim">(click to cycle: any → must → must-not)</span>
+  </div>
+
+  <h3>Search by groove <span class="dim">— tap hits, we find patterns whose first bar has them</span></h3>
+  <div class="gg">
+    @for (inst of ginstr; track inst) {
+      <span class="lbl">{{ inst }}</span>
+      @for (s of steps; track s) {
+        <button
+          type="button"
+          [class.on]="stepOn(groove[inst], s)"
+          (click)="toggleStep(inst, s)"
+        ></button>
+      }
+    }
+  </div>
+  <div class="row">
+    <button type="button" class="primary" (click)="search()">Search</button>
+    <label class="dim"><input type="checkbox" [(ngModel)]="exact" /> exact groove (no extra hits)</label>
+    <button type="button" (click)="clearGroove()">Clear groove</button>
+    @if (total >= 0) {
+      <span class="dim">{{ total }} matches</span>
+    }
+    @if (searching) {
+      <span class="dim">searching…</span>
+    }
+    @if (error) {
+      <span class="err">{{ error }}</span>
+    }
+  </div>
+
+  @if (items.length) {
+    <table>
+      <thead>
+        <tr>
+          <th>pattern</th><th>folder</th><th>bars</th><th>bpm</th>
+          <th>meter</th><th>feel</th><th>first bar</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (it of items; track it.id) {
+          <tr>
+            <td class="name">{{ fileName(it) }}</td>
+            <td class="dim">{{ it.folder }}</td>
+            <td>{{ it.bars }}</td>
+            <td>{{ it.tempo | number: '1.0-0' }}</td>
+            <td>{{ it.timeSig }}</td>
+            <td>{{ feel(it) }}</td>
+            <td>
+              <span class="mini">
+                @for (inst of ginstr; track inst) {
+                  @for (s of steps; track s) {
+                    <i [class.on]="stepOn(it.groove?.[inst], s)"></i>
+                  }
+                }
+              </span>
+            </td>
+            <td>
+              <a class="dl" [href]="'/api/library/item/' + it.id + '/midi'" [download]="fileName(it) + '.mid'">.mid</a>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    @if (total > offset + items.length) {
+      <button type="button" (click)="next()">
+        next {{ total - offset - items.length }} →
+      </button>
+    }
+  }
+</section>

@@ -16,6 +16,8 @@ import {
   LibraryTabItem,
   FavoriteStatus,
   Chord,
+  LibraryStats,
+  LibrarySearchResult,
 } from '../models';
 
 @Injectable({ providedIn: 'root' })
@@ -165,6 +167,18 @@ export class ApiService {
       ref_id: refId,
       tab_kind: tabKind,
     });
+  }
+
+  getLibraryStats(): Observable<LibraryStats> {
+    return this.http.get<LibraryStats>('/api/library/stats');
+  }
+
+  librarySearch(params: URLSearchParams): Observable<LibrarySearchResult> {
+    return this.http.get<LibrarySearchResult>(`/api/library/search?${params.toString()}`);
+  }
+
+  scanLibrary(root: string): Observable<{ ok: boolean; [k: string]: unknown }> {
+    return this.http.post<{ ok: boolean; [k: string]: unknown }>('/api/library/scan', { root });
   }
 
   getChords(): Observable<Chord[]> {

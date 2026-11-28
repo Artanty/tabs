@@ -1,12 +1,20 @@
 # Architecture — tabs
 
-Local bass tab library. Two processes:
+Local bass tab library. Deployable as ONE process; two in dev:
 
-- `back/` — Node/Express API (`server.js`), port **3042**, built-in `node:sqlite`
-  (`DatabaseSync`, WAL, `PRAGMA foreign_keys = ON`), schema applied idempotently
-  from `schema.sql` on boot. No ORM, no external DB driver.
+- `back/` — Node/Express API (`server.js`), port **3042**, **MySQL 5.7 on
+  hosting** via mysql2/promise pool (`back/db.js`, creds in git-ignored
+  `back/.env`; DB_DATABASE/DB_USERNAME/DB_PASSWORD/DB_HOST, UPPER_SNAKE per
+  rules). Schema `schema.mysql.sql` applied idempotently on boot (needs
+  multipleStatements). All queries async. FTS5 → `tabs_search` InnoDB
+  FULLTEXT + LIKE fallback (min token 4). Pattern .mid bytes live in
+  `pattern_blobs` (LONGBLOB); disk is fallback. Legacy sqlite files
+  (tabs.db, data/library.db) remain on disk as pre-migration backup.
+  Also serves the built Angular SPA: `express.static(web/dist/tabs-web/browser)`
+  + SPA fallback for non-`/api` routes (skipped with a log line if no build).
 - `web/` — Angular 18 standalone-components frontend; dev server on **4200**
-  proxies `/api` → 3042 (`proxy.conf.json`).
+  proxies `/api` → 3042 (`proxy.conf.json`). Production: `npx ng build`, then
+  serve everything from `node back/server.js` on :3042.
 - `tabs.db` at repo root, next to `data/uploads/` (uploaded GP files).
 
 ## Route map (back/server.js)
