@@ -1,26 +1,39 @@
 ﻿<div class="viewer-layout">
   <div class="viewer-main">
-    <div *ngIf="tab">
-      <a [routerLink]="['/song', tab.song_id]" class="muted">← {{ tab.artist }} · {{ tab.song_title }}</a>
-      <h1>
-        <button class="star-btn" [class.on]="favorited" (click)="toggleFavorite()" title="Toggle favorite">
-          {{ favorited ? '★' : '☆' }}
-        </button>
-        {{ tab.title || tab.filename }}
-      </h1>
-      <p class="muted">
-        {{ tab.artist }}<span *ngIf="tab.album"> · {{ tab.album }}</span>
-        <span *ngIf="tab.tempo"> · {{ tab.tempo }} bpm</span>
-        <span *ngIf="tab.gp_version"> · {{ tab.gp_version }}</span>
-        <span *ngIf="tab.measures"> · {{ tab.measures }} bars</span>
+    @if (tab) {
+      <div>
+        <a [routerLink]="['/song', tab.song_id]" class="muted">← {{ tab.artist }} · {{ tab.song_title }}</a>
+        <h1>
+          <button class="star-btn" [class.on]="favorited" (click)="toggleFavorite()" title="Toggle favorite">
+            {{ favorited ? '★' : '☆' }}
+          </button>
+          {{ tab.title || tab.filename }}
+        </h1>
+        <p class="muted">
+          {{ tab.artist }}@if (tab.album) {
+          <span> · {{ tab.album }}</span>
+        }
+        @if (tab.tempo) {
+          <span> · {{ tab.tempo }} bpm</span>
+        }
+        @if (tab.gp_version) {
+          <span> · {{ tab.gp_version }}</span>
+        }
+        @if (tab.measures) {
+          <span> · {{ tab.measures }} bars</span>
+        }
         · {{ formatSize(tab.size) }}
       </p>
       <p>
-        <span class="pill folder-badge" *ngFor="let f of tabFolders">{{ f.name }}</span>
+        @for (f of tabFolders; track f) {
+          <span class="pill folder-badge">{{ f.name }}</span>
+        }
       </p>
     </div>
+  }
 
-    <div *ngIf="ugTab">
+  @if (ugTab) {
+    <div>
       <a [routerLink]="['/song', ugTab.song_id]" class="muted">← {{ ugTab.artist }} · {{ ugTab.song_title }}</a>
       <h1>
         <button class="star-btn" [class.on]="favorited" (click)="toggleFavorite()" title="Toggle favorite">
@@ -31,34 +44,46 @@
       <p class="muted">
         {{ ugTab.artist }}
         <span class="pill">{{ ugTab.ug_type }}</span>
-        <span *ngIf="ugTab.rating">★ {{ ugTab.rating.toFixed(2) }}</span>
-        <span *ngIf="ugTab.votes"> ({{ ugTab.votes }} votes)</span>
-        <span *ngIf="ugTab.difficulty"> · {{ ugTab.difficulty }}</span>
+        @if (ugTab.rating) {
+          <span>★ {{ ugTab.rating.toFixed(2) }}</span>
+        }
+        @if (ugTab.votes) {
+          <span> ({{ ugTab.votes }} votes)</span>
+        }
+        @if (ugTab.difficulty) {
+          <span> · {{ ugTab.difficulty }}</span>
+        }
         · <a [href]="ugTab.url" target="_blank" rel="noopener">ultimate-guitar.com</a>
       </p>
       <p>
-        <span class="pill folder-badge" *ngFor="let f of tabFolders">{{ f.name }}</span>
+        @for (f of tabFolders; track f) {
+          <span class="pill folder-badge">{{ f.name }}</span>
+        }
       </p>
     </div>
+  }
 
-    <div class="folder-pick">
-      <select [(ngModel)]="folderPick" (ngModelChange)="onPickNew()">
-        <option value="">+ Folder…</option>
-        <option *ngFor="let f of folders" [ngValue]="f.id">{{ f.name }}</option>
-        <option [ngValue]="'new'">+ New folder…</option>
-      </select>
-      <ng-container *ngIf="folderPick === 'new'">
-        <input
-          class="new-folder-name"
-          type="text"
-          placeholder="Folder name"
-          [(ngModel)]="newFolderName"
+  <div class="folder-pick">
+    <select [(ngModel)]="folderPick" (ngModelChange)="onPickNew()">
+      <option value="">+ Folder…</option>
+      @for (f of folders; track f) {
+        <option [ngValue]="f.id">{{ f.name }}</option>
+      }
+      <option [ngValue]="'new'">+ New folder…</option>
+    </select>
+    @if (folderPick === 'new') {
+      <input
+        class="new-folder-name"
+        type="text"
+        placeholder="Folder name"
+        [(ngModel)]="newFolderName"
         />
-      </ng-container>
-      <button class="primary small" (click)="addToFolder()" [disabled]="!folderPick || busy">Add to folder</button>
-    </div>
+    }
+    <button class="primary small" (click)="addToFolder()" [disabled]="!folderPick || busy">Add to folder</button>
+  </div>
 
-    <div *ngIf="!ugTab && tab" class="toolbar">
+  @if (!ugTab && tab) {
+    <div class="toolbar">
       <button (click)="togglePlay()" class="primary">{{ playing ? 'Pause' : 'Play' }}</button>
       <button (click)="stop()">Stop</button>
       <button (click)="setLoop()" [class.active]="loop">Loop</button>
@@ -68,56 +93,74 @@
       </label>
       <label>Track
         <select (change)="selectTrack($any($event.target).value)">
-          <option *ngFor="let t of tracks" [value]="t.id" [selected]="t.id === currentTrack">{{ t.name }}</option>
+          @for (t of tracks; track t) {
+            <option [value]="t.id" [selected]="t.id === currentTrack">{{ t.name }}</option>
+          }
         </select>
       </label>
     </div>
+  }
 
-    <div id="tab-host" class="tab-host" *ngIf="!ugTab"></div>
+  @if (!ugTab) {
+    <div id="tab-host" class="tab-host"></div>
+  }
 
-    <pre class="ug-content" *ngIf="ugTab">{{ ugTab.content }}</pre>
+  @if (ugTab) {
+    <pre class="ug-content">{{ ugTab.content }}</pre>
+  }
+</div>
+
+<aside class="chord-panel" [class.open]="sidebarOpen">
+  <div class="panel-head">
+    <strong>Chords</strong>
   </div>
 
-  <aside class="chord-panel" [class.open]="sidebarOpen">
-    <div class="panel-head">
-      <strong>Chords</strong>
-    </div>
-
-    <div class="picked" *ngIf="pickedChords.length">
+  @if (pickedChords.length) {
+    <div class="picked">
       <button class="picked-head" (click)="pickedOpen = !pickedOpen" title="Toggle picked list">
         <span>Picked ({{ pickedChords.length }})</span>
         <span class="caret">{{ pickedOpen ? '▾' : '▸' }}</span>
       </button>
-      <div class="picked-grid" *ngIf="pickedOpen">
-        <div class="picked-item" *ngFor="let c of pickedChords">
-          <app-chord-diagram [chord]="c" [compact]="true"></app-chord-diagram>
-          <span class="picked-name">{{ c.name }}</span>
-          <button class="remove" (click)="removePicked(c)" title="Remove">✕</button>
+      @if (pickedOpen) {
+        <div class="picked-grid">
+          @for (c of pickedChords; track c) {
+            <div class="picked-item">
+              <app-chord-diagram [chord]="c" [compact]="true"></app-chord-diagram>
+              <span class="picked-name">{{ c.name }}</span>
+              <button class="remove" (click)="removePicked(c)" title="Remove">✕</button>
+            </div>
+          }
         </div>
-      </div>
+      }
     </div>
+  }
 
-    <div class="filters">
-      <input type="text" placeholder="Filter chords…" [(ngModel)]="chordQ" />
-      <select [(ngModel)]="chordQuality">
-        <option value="">All</option>
-        <option *ngFor="let qq of chordQualities" [value]="qq">{{ qq }}</option>
-      </select>
-    </div>
+  <div class="filters">
+    <input type="text" placeholder="Filter chords…" [(ngModel)]="chordQ" />
+    <select [(ngModel)]="chordQuality">
+      <option value="">All</option>
+      @for (qq of chordQualities; track qq) {
+        <option [value]="qq">{{ qq }}</option>
+      }
+    </select>
+  </div>
 
-    <div class="lib-list">
+  <div class="lib-list">
+    @for (c of filteredChords(); track c) {
       <button
         class="lib-item"
-        *ngFor="let c of filteredChords()"
         [class.picked]="isPicked(c)"
         (click)="togglePick(c)"
-      >
+        >
         <app-chord-diagram [chord]="c" [compact]="true"></app-chord-diagram>
         <span class="lib-name">{{ c.name }}</span>
       </button>
-      <div class="lib-empty" *ngIf="!filteredChords().length">No chords match.</div>
-    </div>
-  </aside>
+    }
+    @if (!filteredChords().length) {
+      <div class="lib-empty">No chords match.</div>
+    }
+  </div>
+</aside>
 </div>
 
 <button
@@ -125,6 +168,6 @@
   [class.open]="sidebarOpen"
   (click)="sidebarOpen = !sidebarOpen"
   [title]="sidebarOpen ? 'Collapse chords' : 'Show chords'"
->
+  >
   {{ sidebarOpen ? '❯' : '❮' }}
 </button>

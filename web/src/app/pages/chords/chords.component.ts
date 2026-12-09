@@ -1,5 +1,5 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { FormsModule } from '@angular/forms';
 
 import { ApiService } from '../../services/api.service';
@@ -21,14 +21,15 @@ const QUALITY_LABELS: Record<string, string> = {
 };
 
 @Component({
-  selector: 'app-chords',
-  standalone: true,
-  imports: [CommonModule, FormsModule, ChordDiagramComponent],
-  templateUrl: './chords.component.html',
-  styleUrl: './chords.component.css',
+    selector: 'app-chords',
+    imports: [FormsModule, ChordDiagramComponent],
+    templateUrl: './chords.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './chords.component.css'
 })
 export class ChordsComponent implements OnInit {
   private api = inject(ApiService);
+  private cdr = inject(ChangeDetectorRef);
 
   chords: Chord[] = [];
   qualities: string[] = [];
@@ -51,8 +52,12 @@ export class ChordsComponent implements OnInit {
       this.loaded = true;
       this.byRoot = new Map();
       for (const root of NOTES) this.byRoot.set(root, chords.filter((c) => c.root === root));
+      this.cdr.markForCheck();
     });
-    this.api.getChordQualities().subscribe((q) => (this.qualities = q));
+    this.api.getChordQualities().subscribe((q) => {
+      this.qualities = q;
+      this.cdr.markForCheck();
+    });
   }
 
   toggle(root: string) {

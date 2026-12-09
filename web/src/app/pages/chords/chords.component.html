@@ -6,10 +6,12 @@
       type="text"
       placeholder="Filter by name or notes…"
       [(ngModel)]="q"
-    />
+      />
     <select [(ngModel)]="quality">
       <option value="">All qualities</option>
-      <option *ngFor="let qq of qualities" [value]="qq">{{ qualityLabels[qq] }}</option>
+      @for (qq of qualities; track qq) {
+        <option [value]="qq">{{ qualityLabels[qq] }}</option>
+      }
     </select>
 
     <label class="slider">
@@ -24,40 +26,55 @@
     </label>
   </div>
 
-  <p class="hint" *ngIf="transpose !== 0 || capo > 0">
-    Showing <strong>{{ transpose >= 0 ? '+' : '' }}{{ transpose }}</strong> transpose,
-    capo at fret <strong>{{ capo }}</strong>. Displayed name = transposed chord, sounding name =
-    transposed + capo.
-  </p>
+  @if (transpose !== 0 || capo > 0) {
+    <p class="hint">
+      Showing <strong>{{ transpose >= 0 ? '+' : '' }}{{ transpose }}</strong> transpose,
+      capo at fret <strong>{{ capo }}</strong>. Displayed name = transposed chord, sounding name =
+      transposed + capo.
+    </p>
+  }
 
-  <div *ngIf="!loaded" class="loading">Loading chords…</div>
+  @if (!loaded) {
+    <div class="loading">Loading chords…</div>
+  }
 
-  <div class="acc" *ngFor="let root of roots">
-    <button class="acc-head" (click)="toggle(root)" [class.empty]="countFor(root) === 0">
-      <span class="root">{{ root }}</span>
-      <span class="count">{{ countFor(root) }}</span>
-      <span class="arrow">{{ isExpanded(root) ? '▾' : '▸' }}</span>
-    </button>
-    <div class="acc-body" *ngIf="isExpanded(root)">
-      <div class="chord" *ngFor="let c of visibleFor(root)">
-        <div class="chord-info">
-          <div class="chord-name">
-            {{ transposed(c)?.name }}
-            <span class="orig" *ngIf="transpose !== 0">{{ c.name }}</span>
-          </div>
-          <div class="muted">{{ transposed(c)?.notes }}</div>
-          <div class="sounding" *ngIf="capo > 0">
-            capo {{ capo }} → <strong>{{ soundingName(c) }}</strong>
-          </div>
-          <div class="sounding" *ngIf="transpose !== 0 && capo === 0">
-            sounds as <strong>{{ soundingName(c) }}</strong>
-          </div>
+  @for (root of roots; track root) {
+    <div class="acc">
+      <button class="acc-head" (click)="toggle(root)" [class.empty]="countFor(root) === 0">
+        <span class="root">{{ root }}</span>
+        <span class="count">{{ countFor(root) }}</span>
+        <span class="arrow">{{ isExpanded(root) ? '▾' : '▸' }}</span>
+      </button>
+      @if (isExpanded(root)) {
+        <div class="acc-body">
+          @for (c of visibleFor(root); track c) {
+            <div class="chord">
+              <div class="chord-info">
+                <div class="chord-name">
+                  {{ transposed(c)?.name }}
+                  @if (transpose !== 0) {
+                    <span class="orig">{{ c.name }}</span>
+                  }
+                </div>
+                <div class="muted">{{ transposed(c)?.notes }}</div>
+                @if (capo > 0) {
+                  <div class="sounding">
+                    capo {{ capo }} → <strong>{{ soundingName(c) }}</strong>
+                  </div>
+                }
+                @if (transpose !== 0 && capo === 0) {
+                  <div class="sounding">
+                    sounds as <strong>{{ soundingName(c) }}</strong>
+                  </div>
+                }
+              </div>
+              <div class="diagram">
+                <app-chord-diagram [chord]="diagramChord(c)" [capo]="capo"></app-chord-diagram>
+              </div>
+            </div>
+          }
         </div>
-
-        <div class="diagram">
-          <app-chord-diagram [chord]="diagramChord(c)" [capo]="capo"></app-chord-diagram>
-        </div>
-      </div>
+      }
     </div>
-  </div>
+  }
 </div>

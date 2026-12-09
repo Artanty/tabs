@@ -1,5 +1,5 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { debounceTime, distinctUntilChanged, switchMap } from 'rxjs';
@@ -21,14 +21,15 @@ interface FavoriteSong {
 }
 
 @Component({
-  selector: 'app-browse',
-  standalone: true,
-  imports: [CommonModule, RouterLink, ReactiveFormsModule, FormsModule],
-  templateUrl: './browse.component.html',
-  styleUrl: './browse.component.css',
+    selector: 'app-browse',
+    imports: [RouterLink, ReactiveFormsModule, FormsModule],
+    templateUrl: './browse.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './browse.component.css'
 })
 export class BrowseComponent implements OnInit {
   private api = inject(ApiService);
+  private cdr = inject(ChangeDetectorRef);
 
   artists: Artist[] = [];
   results: SearchHit[] = [];
@@ -64,6 +65,7 @@ export class BrowseComponent implements OnInit {
         switchMap((q) => {
           const term = (q || '').trim();
           this.searching = !!term;
+          this.cdr.markForCheck();
           if (!term) return [];
           return this.api.search(term);
         })
@@ -75,15 +77,22 @@ export class BrowseComponent implements OnInit {
         } else {
           this.results = r.items;
         }
+        this.cdr.markForCheck();
       });
   }
 
   loadArtists() {
-    this.api.getArtists().subscribe((r) => (this.artists = r.items));
+    this.api.getArtists().subscribe((r) => {
+      this.artists = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   loadFolders() {
-    this.api.getFolders().subscribe((r) => (this.folders = r.items));
+    this.api.getFolders().subscribe((r) => {
+      this.folders = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   select(key: string) {
@@ -96,11 +105,17 @@ export class BrowseComponent implements OnInit {
   }
 
   loadFavorites() {
-    this.api.getFavorites().subscribe((r) => (this.favorites = r));
+    this.api.getFavorites().subscribe((r) => {
+      this.favorites = r;
+      this.cdr.markForCheck();
+    });
   }
 
   loadFolder(id: number) {
-    this.api.getFolder(id).subscribe((r) => (this.folderItems = r.items));
+    this.api.getFolder(id).subscribe((r) => {
+      this.folderItems = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   startCreate() {
@@ -117,9 +132,11 @@ export class BrowseComponent implements OnInit {
         this.creating = false;
         this.busy = false;
         this.loadFolders();
+        this.cdr.markForCheck();
       },
       error: (e) => {
         this.busy = false;
+        this.cdr.markForCheck();
         window.alert('Create failed: ' + (e.error?.error || e.message));
       },
     });
@@ -142,9 +159,11 @@ export class BrowseComponent implements OnInit {
         this.busy = false;
         this.loadFolders();
         if (this.active === `f-${id}`) this.loadFolder(id);
+        this.cdr.markForCheck();
       },
       error: (e) => {
         this.busy = false;
+        this.cdr.markForCheck();
         window.alert('Rename failed: ' + (e.error?.error || e.message));
       },
     });
@@ -159,9 +178,11 @@ export class BrowseComponent implements OnInit {
         this.busy = false;
         if (this.active === `f-${folder.id}`) this.active = 'all';
         this.loadFolders();
+        this.cdr.markForCheck();
       },
       error: (e) => {
         this.busy = false;
+        this.cdr.markForCheck();
         window.alert('Delete failed: ' + (e.error?.error || e.message));
       },
     });
@@ -177,6 +198,7 @@ export class BrowseComponent implements OnInit {
       this.api.getAllTabs().subscribe((r) => {
         this.allTabs = r.items;
         this.filterAddMatches(q);
+        this.cdr.markForCheck();
       });
       return;
     }
@@ -197,6 +219,7 @@ export class BrowseComponent implements OnInit {
       this.loadFolder(folderId);
       this.loadFolders();
       this.onAddTermChange();
+      this.cdr.markForCheck();
     });
   }
 
@@ -205,6 +228,7 @@ export class BrowseComponent implements OnInit {
     this.api.removeTabFromFolder(folderId, tab.kind, tab.id).subscribe(() => {
       this.loadFolder(folderId);
       this.loadFolders();
+      this.cdr.markForCheck();
     });
   }
 
@@ -212,6 +236,7 @@ export class BrowseComponent implements OnInit {
     this.api.toggleFavorite('tab', tab.id, tab.kind).subscribe((r) => {
       tab.favorited = r.active;
       this.loadFolders();
+      this.cdr.markForCheck();
     });
   }
 

@@ -1,5 +1,5 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 
@@ -7,15 +7,16 @@ import { ApiService } from '../../services/api.service';
 import { Folder, SongDetail, TabItem } from '../../models';
 
 @Component({
-  selector: 'app-song',
-  standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule],
-  templateUrl: './song.component.html',
-  styleUrl: './song.component.css',
+    selector: 'app-song',
+    imports: [RouterLink, FormsModule],
+    templateUrl: './song.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './song.component.css'
 })
 export class SongComponent implements OnInit {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
+  private cdr = inject(ChangeDetectorRef);
 
   songId = 0;
   song: SongDetail | null = null;
@@ -27,12 +28,18 @@ export class SongComponent implements OnInit {
   newFolderName: { [tabId: number]: string } = {};
 
   ngOnInit() {
-    this.songId = Number(this.route.snapshot.paramMap.get('id'));
-    this.api.getSong(this.songId).subscribe((r) => {
-      this.song = r.song;
-      this.tabs = r.items;
+    this.route.paramMap.subscribe((params) => {
+      this.songId = Number(params.get('id'));
+      this.api.getSong(this.songId).subscribe((r) => {
+        this.song = r.song;
+        this.tabs = r.items;
+        this.cdr.markForCheck();
+      });
     });
-    this.api.getFolders().subscribe((r) => (this.folders = r.items));
+    this.api.getFolders().subscribe((r) => {
+      this.folders = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   formatSize(bytes: number): string {
@@ -44,12 +51,14 @@ export class SongComponent implements OnInit {
     if (!this.song) return;
     this.api.toggleFavorite('song', this.song.id).subscribe((r) => {
       if (this.song) this.song.favorited = r.active;
+      this.cdr.markForCheck();
     });
   }
 
   toggleTabFavorite(tab: TabItem) {
     this.api.toggleFavorite('tab', tab.id, tab.kind).subscribe((r) => {
       tab.favorited = r.active;
+      this.cdr.markForCheck();
     });
   }
 
@@ -85,7 +94,10 @@ export class SongComponent implements OnInit {
           if (!created) return;
           folderId = created.id;
         }
-        this.api.getFolders().subscribe((r) => (this.folders = r.items));
+        this.api.getFolders().subscribe((r) => {
+          this.folders = r.items;
+          this.cdr.markForCheck();
+        });
       } else {
         folderId = Number(pick);
       }
@@ -98,6 +110,7 @@ export class SongComponent implements OnInit {
       this.folderPick[tab.id] = '';
     } finally {
       this.busy = false;
+      this.cdr.markForCheck();
     }
   }
 }

@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
@@ -12,14 +12,15 @@ const INSTRS = [
 ];
 
 @Component({
-  selector: 'app-library-page',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
-  templateUrl: './library.component.html',
-  styleUrl: './library.component.css',
+    selector: 'app-library-page',
+    imports: [CommonModule, FormsModule],
+    templateUrl: './library.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './library.component.css'
 })
 export class LibraryComponent implements OnInit {
   private api = inject(ApiService);
+  private cdr = inject(ChangeDetectorRef);
 
   readonly ginstr = GINSTR;
   readonly instrs = INSTRS;
@@ -49,8 +50,14 @@ export class LibraryComponent implements OnInit {
 
   ngOnInit(): void {
     this.api.getLibraryStats().subscribe({
-      next: (s) => (this.stats = s),
-      error: () => (this.statsError = true),
+      next: (s) => {
+        this.stats = s;
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.statsError = true;
+        this.cdr.markForCheck();
+      },
     });
   }
 
@@ -87,7 +94,10 @@ export class LibraryComponent implements OnInit {
     const root = window.prompt('Folder of .mid files to index (on the server):');
     if (!root) return;
     this.api.scanLibrary(root).subscribe(() =>
-      this.api.getLibraryStats().subscribe((s) => (this.stats = s))
+      this.api.getLibraryStats().subscribe((s) => {
+        this.stats = s;
+        this.cdr.markForCheck();
+      })
     );
   }
 
@@ -118,14 +128,17 @@ export class LibraryComponent implements OnInit {
         this.searching = false;
         if (!r.ok) {
           this.error = 'search failed';
+          this.cdr.markForCheck();
           return;
         }
         this.total = r.total;
         this.items = r.items;
+        this.cdr.markForCheck();
       },
       error: () => {
         this.searching = false;
         this.error = 'search failed';
+        this.cdr.markForCheck();
       },
     });
   }

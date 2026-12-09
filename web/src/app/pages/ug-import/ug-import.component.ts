@@ -1,5 +1,5 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 
@@ -9,14 +9,15 @@ import { Folder, UgSearchResult } from '../../models';
 type SortKey = 'votes' | 'rating' | 'artist' | 'song' | 'type';
 
 @Component({
-  selector: 'app-ug-import',
-  standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule],
-  templateUrl: './ug-import.component.html',
-  styleUrl: './ug-import.component.css',
+    selector: 'app-ug-import',
+    imports: [RouterLink, FormsModule],
+    templateUrl: './ug-import.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './ug-import.component.css'
 })
 export class UgImportComponent implements OnInit {
   private api = inject(ApiService);
+  private cdr = inject(ChangeDetectorRef);
 
   query = '';
   results: UgSearchResult[] = [];
@@ -57,7 +58,10 @@ export class UgImportComponent implements OnInit {
   }
 
   loadFolders() {
-    this.api.getFolders().subscribe((r) => (this.folders = r.items));
+    this.api.getFolders().subscribe((r) => {
+      this.folders = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   get sortedResults(): UgSearchResult[] {
@@ -131,6 +135,7 @@ export class UgImportComponent implements OnInit {
       this.error = this.importFolderError;
     } finally {
       this.busyUrl = '';
+      this.cdr.markForCheck();
     }
   }
 
@@ -154,6 +159,7 @@ export class UgImportComponent implements OnInit {
       this.results = [];
     } finally {
       this.searching = false;
+      this.cdr.markForCheck();
     }
   }
 
@@ -175,6 +181,7 @@ export class UgImportComponent implements OnInit {
       this.error = err?.error?.error || err?.message || 'Load more failed';
     } finally {
       this.loadingMore = false;
+      this.cdr.markForCheck();
     }
   }
 

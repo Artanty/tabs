@@ -1,5 +1,5 @@
-import { Component, OnInit, OnDestroy, AfterViewInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, OnDestroy, AfterViewInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 
@@ -10,15 +10,16 @@ import { ChordDiagramComponent } from '../../components/chord-diagram/chord-diag
 declare var alphaTab: any;
 
 @Component({
-  selector: 'app-tab-viewer',
-  standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, ChordDiagramComponent],
-  templateUrl: './tab-viewer.component.html',
-  styleUrl: './tab-viewer.component.css',
+    selector: 'app-tab-viewer',
+    imports: [RouterLink, FormsModule, ChordDiagramComponent],
+    templateUrl: './tab-viewer.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './tab-viewer.component.css'
 })
 export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
+  private cdr = inject(ChangeDetectorRef);
 
   mode: 'gp' | 'ug' = 'gp';
   tab: TabDetail | null = null;
@@ -52,16 +53,22 @@ export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
       this.api.getUgTab(this.tabId).subscribe((t) => {
         this.ugTab = t;
         this.detectChordsFromTab();
+        this.cdr.markForCheck();
       });
     } else {
       this.api.getTab(this.tabId).subscribe((t) => {
         this.tab = t;
+        this.cdr.markForCheck();
       });
     }
-    this.api.getFolders().subscribe((r) => (this.folders = r.items));
+    this.api.getFolders().subscribe((r) => {
+      this.folders = r.items;
+      this.cdr.markForCheck();
+    });
     this.api.getChords().subscribe((chords) => {
       this.allChords = chords;
       this.detectChordsFromTab();
+      this.cdr.markForCheck();
     });
   }
 
@@ -92,9 +99,11 @@ export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
         name: t.name,
       }));
       this.scoreReady = true;
+      this.cdr.markForCheck();
     });
     this.at.playerStateChanged.on((args: any) => {
       this.playing = args.state === 1;
+      this.cdr.markForCheck();
     });
     this.at.load(this.api.getTabFileUrl(this.tabId));
   }
@@ -143,6 +152,7 @@ export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
     this.api.toggleFavorite('tab', this.tabId, this.mode).subscribe((r) => {
       if (this.mode === 'ug' && this.ugTab) this.ugTab.favorited = r.active;
       else if (this.tab) this.tab.favorited = r.active;
+      this.cdr.markForCheck();
     });
   }
 
@@ -171,7 +181,10 @@ export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
           const created = await this.api.createFolder(name).toPromise();
           if (!created) return;
           folderId = created.id;
-          this.api.getFolders().subscribe((r) => (this.folders = r.items));
+          this.api.getFolders().subscribe((r) => {
+            this.folders = r.items;
+            this.cdr.markForCheck();
+          });
         }
       } else {
         folderId = Number(this.folderPick);
@@ -185,6 +198,7 @@ export class TabViewerComponent implements OnInit, AfterViewInit, OnDestroy {
       this.folderPick = '';
     } finally {
       this.busy = false;
+      this.cdr.markForCheck();
     }
   }
 

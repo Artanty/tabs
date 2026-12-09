@@ -12,91 +12,115 @@
       [(ngModel)]="query"
       (keydown)="onKey($event)"
       (ngModelChange)="importedUrl = ''; highlightedUrl = ''"
-    />
+      />
     <button class="primary" (click)="onSearch()" [disabled]="searching || !query.trim()">
       {{ searching ? 'Searching…' : 'Search' }}
     </button>
   </div>
 
-  <p class="error" *ngIf="error">{{ error }}</p>
+  @if (error) {
+    <p class="error">{{ error }}</p>
+  }
 
-  <p class="muted" *ngIf="searched">{{ results.length }} result{{ results.length === 1 ? '' : 's' }}</p>
+  @if (searched) {
+    <p class="muted">{{ results.length }} result{{ results.length === 1 ? '' : 's' }}</p>
+  }
 
-  <div *ngIf="searched && !results.length" class="muted">No public tabs found.</div>
+  @if (searched && !results.length) {
+    <div class="muted">No public tabs found.</div>
+  }
 
-  <table class="ug-table" *ngIf="searched && results.length">
-    <thead>
-      <tr>
-        <th class="sortable" (click)="onSort('song')">{{ sortArrow('song') }} Song</th>
-        <th class="sortable" (click)="onSort('artist')">{{ sortArrow('artist') }} Artist</th>
-        <th class="sortable" (click)="onSort('type')">{{ sortArrow('type') }} Type</th>
-        <th class="sortable" (click)="onSort('rating')">{{ sortArrow('rating') }} ★ Rating</th>
-        <th class="sortable" (click)="onSort('votes')">{{ sortArrow('votes') }} Votes</th>
-        <th>Ver</th>
-        <th></th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr *ngFor="let item of sortedResults" [class.imported]="item.imported" [class.highlighted]="highlightedUrl === item.url">
-        <td>{{ item.song }}</td>
-        <td>{{ item.artist }}</td>
-        <td><span class="pill">{{ item.type }}</span></td>
-        <td>{{ item.rating ? item.rating.toFixed(2) : '—' }}</td>
-        <td>{{ item.votes }}</td>
-        <td>{{ item.version > 1 ? 'v' + item.version : '' }}</td>
-        <td class="actions">
-          <ng-container *ngIf="item.imported; else importBtn">
-            <a
-              [routerLink]="['/tab', item.importedTabId]"
-              [queryParams]="{ kind: 'ug' }"
-              class="imported-link"
-              >✔ Imported</a
-            >
-          </ng-container>
-          <ng-template #importBtn>
-            <button
-              *ngIf="busyUrl !== item.url"
-              (click)="onImport(item)"
-              class="primary"
-              [disabled]="!!busyUrl"
-            >
-              Import
-            </button>
-            <span *ngIf="busyUrl === item.url" class="muted">Importing…</span>
-          </ng-template>
-        </td>
-      </tr>
-    </tbody>
-  </table>
+  @if (searched && results.length) {
+    <table class="ug-table">
+      <thead>
+        <tr>
+          <th class="sortable" (click)="onSort('song')">{{ sortArrow('song') }} Song</th>
+          <th class="sortable" (click)="onSort('artist')">{{ sortArrow('artist') }} Artist</th>
+          <th class="sortable" (click)="onSort('type')">{{ sortArrow('type') }} Type</th>
+          <th class="sortable" (click)="onSort('rating')">{{ sortArrow('rating') }} ★ Rating</th>
+          <th class="sortable" (click)="onSort('votes')">{{ sortArrow('votes') }} Votes</th>
+          <th>Ver</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (item of sortedResults; track item) {
+          <tr [class.imported]="item.imported" [class.highlighted]="highlightedUrl === item.url">
+            <td>{{ item.song }}</td>
+            <td>{{ item.artist }}</td>
+            <td><span class="pill">{{ item.type }}</span></td>
+            <td>{{ item.rating ? item.rating.toFixed(2) : '—' }}</td>
+            <td>{{ item.votes }}</td>
+            <td>{{ item.version > 1 ? 'v' + item.version : '' }}</td>
+            <td class="actions">
+              @if (item.imported) {
+                <a
+                  [routerLink]="['/tab', item.importedTabId]"
+                  [queryParams]="{ kind: 'ug' }"
+                  class="imported-link"
+                  >✔ Imported</a
+                  >
+                } @else {
+                  @if (busyUrl !== item.url) {
+                    <button
+                      (click)="onImport(item)"
+                      class="primary"
+                      [disabled]="!!busyUrl"
+                      >
+                      Import
+                    </button>
+                  }
+                  @if (busyUrl === item.url) {
+                    <span class="muted">Importing…</span>
+                  }
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    }
 
-  <div class="import-folder" *ngIf="searched && results.length">
-    <label>
-      Import into folder:
-      <select [(ngModel)]="targetFolderId">
-        <option value="">— Library only —</option>
-        <option *ngFor="let f of folders" [ngValue]="f.id">{{ f.name }}</option>
-        <option [ngValue]="'new'">+ New folder…</option>
-      </select>
-    </label>
-    <div class="folder-extra" *ngIf="isNewFolder">
-      <input
-        type="text"
-        placeholder="Folder name"
-        [(ngModel)]="newFolderName"
-        (ngModelChange)="onNewFolderMode()"
-      />
-      <p class="muted">Default: imported {{ today }} — the folder is created on import.</p>
-    </div>
-    <p class="error" *ngIf="importFolderError">{{ importFolderError }}</p>
+    @if (searched && results.length) {
+      <div class="import-folder">
+        <label>
+          Import into folder:
+          <select [(ngModel)]="targetFolderId">
+            <option value="">— Library only —</option>
+            @for (f of folders; track f) {
+              <option [ngValue]="f.id">{{ f.name }}</option>
+            }
+            <option [ngValue]="'new'">+ New folder…</option>
+          </select>
+        </label>
+        @if (isNewFolder) {
+          <div class="folder-extra">
+            <input
+              type="text"
+              placeholder="Folder name"
+              [(ngModel)]="newFolderName"
+              (ngModelChange)="onNewFolderMode()"
+              />
+            <p class="muted">Default: imported {{ today }} — the folder is created on import.</p>
+          </div>
+        }
+        @if (importFolderError) {
+          <p class="error">{{ importFolderError }}</p>
+        }
+      </div>
+    }
+
+    @if (importedUrl) {
+      <p>
+        <a [routerLink]="[importedUrl]" class="muted">✔ Imported — open in library</a>
+      </p>
+    }
+
+    @if (searched && results.length && page < totalPages) {
+      <div class="load-more">
+        <button (click)="onLoadMore()" [disabled]="loadingMore">
+          {{ loadingMore ? 'Loading…' : 'Load more (page ' + (page + 1) + ' of ' + totalPages + ')' }}
+        </button>
+      </div>
+    }
   </div>
-
-  <p *ngIf="importedUrl">
-    <a [routerLink]="[importedUrl]" class="muted">✔ Imported — open in library</a>
-  </p>
-
-  <div class="load-more" *ngIf="searched && results.length && page < totalPages">
-    <button (click)="onLoadMore()" [disabled]="loadingMore">
-      {{ loadingMore ? 'Loading…' : 'Load more (page ' + (page + 1) + ' of ' + totalPages + ')' }}
-    </button>
-  </div>
-</div>

@@ -17,15 +17,19 @@
       (dragover)="$event.preventDefault(); dragOver = true"
       (dragleave)="dragOver = false"
       (drop)="onDrop($event)"
-    >
+      >
       <p>Drop .gp / .gp3 / .gp4 / .gp5 / .gpx / .musicxml files here</p>
       <label class="file-btn">
         <input type="file" multiple (change)="onFileChange($event)" hidden />
         <button class="primary">Choose files</button>
       </label>
     </div>
-    <p class="muted" *ngIf="uploading">Uploading…</p>
-    <p class="muted" *ngIf="uploadResult">{{ uploadResult }}</p>
+    @if (uploading) {
+      <p class="muted">Uploading…</p>
+    }
+    @if (uploadResult) {
+      <p class="muted">{{ uploadResult }}</p>
+    }
   </section>
 
   <section>
@@ -36,9 +40,11 @@
         {{ scanning ? 'Scanning…' : 'Scan folder' }}
       </button>
     </div>
-    <p class="muted" *ngIf="scanResult">
-      Scanned {{ scanResult.scanned }} files: {{ scanResult.added }} new, {{ scanResult.duplicates }} duplicates.
-    </p>
+    @if (scanResult) {
+      <p class="muted">
+        Scanned {{ scanResult.scanned }} files: {{ scanResult.added }} new, {{ scanResult.duplicates }} duplicates.
+      </p>
+    }
   </section>
 
   <section>
@@ -48,30 +54,40 @@
         Index into folder:
         <select [(ngModel)]="targetFolderId">
           <option value="">— Library only —</option>
-          <option *ngFor="let f of folders" [ngValue]="f.id">{{ f.name }}</option>
+          @for (f of folders; track f) {
+            <option [ngValue]="f.id">{{ f.name }}</option>
+          }
           <option [ngValue]="'new'">+ New folder…</option>
         </select>
       </label>
-      <div *ngIf="isNewFolder" class="row">
-        <input
-          type="text"
-          placeholder="Folder name"
-          [(ngModel)]="newFolderName"
-          (ngModelChange)="onNewFolderMode()"
-        />
-        <p class="muted">Default: imported {{ today }}</p>
-      </div>
+      @if (isNewFolder) {
+        <div class="row">
+          <input
+            type="text"
+            placeholder="Folder name"
+            [(ngModel)]="newFolderName"
+            (ngModelChange)="onNewFolderMode()"
+            />
+          <p class="muted">Default: imported {{ today }}</p>
+        </div>
+      }
     </div>
     <button (click)="onIndex()" [disabled]="indexing || (status?.pending ?? 0) === 0">
       {{ indexing ? 'Indexing…' : 'Index pending files' }}
     </button>
-    <p class="muted" *ngIf="indexMessage">{{ indexMessage }}</p>
-    <div *ngIf="errors.length">
-      <p class="muted">Failed files:</p>
-      <div class="card" *ngFor="let e of errors">
-        <div class="card-title">{{ e.filename }}</div>
-        <div class="muted">{{ e.error }}</div>
+    @if (indexMessage) {
+      <p class="muted">{{ indexMessage }}</p>
+    }
+    @if (errors.length) {
+      <div>
+        <p class="muted">Failed files:</p>
+        @for (e of errors; track e) {
+          <div class="card">
+            <div class="card-title">{{ e.filename }}</div>
+            <div class="muted">{{ e.error }}</div>
+          </div>
+        }
       </div>
-    </div>
+    }
   </section>
 </div>

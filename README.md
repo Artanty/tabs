@@ -10,16 +10,15 @@ folders, favorites, and a chord library.
 ```
 tabs/
 ├── server/                  # Express API (port 3042)
-│   ├── server.js            # routes, SQLite access, import pipeline
+│   ├── server.js            # routes, MySQL access, import pipeline
 │   ├── indexer.js           # Guitar Pro parsing via alphaTab ScoreLoader
 │   ├── ug.js                # Ultimate Guitar search/import (scraping)
 │   ├── textTab.js           # plain-text tab renderer
 │   ├── chord-data.js        # chord voicing generator + seeder
-│   ├── schema.sql           # SQLite schema (WAL)
+│   ├── schema.mysql.sql     # MySQL schema (hosting DB, creds in .env)
 │   ├── scripts/probe-ug.js  # UG scraping probe
 │   └── package.json
 ├── data/uploads/            # uploaded tab files
-├── tabs.db                  # SQLite database (generated, WAL)
 └── web/                     # Angular 18 frontend
     └── src/app/
         ├── pages/browse/        # library home

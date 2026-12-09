@@ -4,7 +4,7 @@
 // future iOS module) query /api/library/* and get catalog metadata + raw
 // .mid bytes; kit interpretation (scores, apply) stays consumer-side.
 //
-// DB: data/library.db (SQLite WAL, resumable scan — indexed paths skipped).
+// DB: MySQL (patterns/pattern_blobs/pattern_instr, see db.js).
 //
 // Ported heuristics (originally from caedmon5/midi_drum_indexer via drum):
 // tempo-from-filename, time-sig detection (distrusts metadata), swing ratio
@@ -152,13 +152,38 @@ const GM_MAP = {
   48: "tomH", 50: "tomH", 47: "tomM", 45: "tomM", 43: "tomL", 41: "tomL",
 };
 const GROOVE_INSTR = ["kick", "snare", "hatC", "hatO", "ride", "crash"];
-const SWING_KEYS = new Set([42, 44, 46, 51, 53, 59]);
+const SWING_KEYS = new Set([42, 44, 46, 51, 53, 59,
+  // EZ low/tight hat articulations (see EZ_MAP) — swing detection must
+  // see them or EZ-mapped grooves all read as straight.
+  21, 22, 23, 24, 25, 60, 61, 62, 63, 64]);
 const TICKS_PER_BAR = 384, TICKS_PER_STEP = 24; // normalized 4/4 grid
+
+// EZdrummer/Toontrack default articulation map (drumverter.com
+// /engines/ezdrummer1), VALIDATED against the corpus's timing profiles
+// (2026-11-28, 1500-file sample): 21/22/23 = hat pedal/closed-edge/
+// pedal-splash (8.5k/3k hits on hat positions), 24 = hat loose, 25/26/60
+// = open hats, 27-32 = crashes, 33 = ghost snare, 34 = kick, 61-64 =
+// closed/tight hats (12k hits). Crash MUTES (54/58), cowbell (56) and
+// generic perc (65) are deliberately NOT mapped — no groove content.
+// Packs also show stray articulations at 12-17 (512+ hits on key 17):
+// accepted by the range check, dropped at note stage (unmapped).
+const EZ_MAP = {
+  21: "hatC", 22: "hatC", 23: "hatC",
+  24: "hatO", 25: "hatO", 60: "hatO",
+  27: "crash", 28: "crash", 29: "crash", 30: "crash", 31: "crash", 32: "crash",
+  33: "snare", 34: "kick",
+  61: "hatC", 62: "hatC", 63: "hatC", 64: "hatC",
+};
+const NOTE_MAP = { ...GM_MAP, ...EZ_MAP };
 
 function looksLikeDrums(notes) {
   if (!notes.length) return false;
-  const inRange = notes.filter((n) => n.key >= 27 && n.key <= 87).length;
-  const known = notes.filter((n) => GM_MAP[n.key]).length;
+  // 12 floor (was 27, then 24): kit maps sit far lower than GM
+  // percussion — key 26 is GM_MAP'd as hatO, the EZdrummer map starts
+  // at 21 and packs show articulations down to 12. The ≥50% known gate
+  // (NOTE_MAP = GM ∪ EZ) still keeps melodic material out.
+  const inRange = notes.filter((n) => n.key >= 12 && n.key <= 87).length;
+  const known = notes.filter((n) => NOTE_MAP[n.key]).length;
   return inRange === notes.length && known >= notes.length * 0.5;
 }
 
@@ -237,7 +262,7 @@ function analyzeFile(filepath, archiveRoot) {
   const instrHits = {}, groove = {};
   let lastX = 0;
   for (const n of drumNotes) {
-    const instr = GM_MAP[n.key];
+    const instr = NOTE_MAP[n.key];
     if (!instr) continue;
     instrHits[instr] = (instrHits[instr] || 0) + 1;
     const x = Math.round(((n.tick * scale - shift) / TICKS_PER_STEP)) * TICKS_PER_STEP;
@@ -491,7 +516,7 @@ async function itemNotes(id) {
   const notes = [];
   let lastX = 0;
   for (const n of drumNotes) {
-    const instr = GM_MAP[n.key];
+    const instr = NOTE_MAP[n.key];
     if (!instr) continue;
     const x = Math.round(((n.tick * scale - shift) / TICKS_PER_STEP)) * TICKS_PER_STEP;
     if (x < 0 || x >= capX) continue;

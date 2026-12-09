@@ -1,14 +1,14 @@
-import { Component, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
+
 
 import { Chord } from '../../models';
 
 @Component({
-  selector: 'app-chord-diagram',
-  standalone: true,
-  imports: [CommonModule],
-  templateUrl: './chord-diagram.component.html',
-  styleUrl: './chord-diagram.component.css',
+    selector: 'app-chord-diagram',
+    imports: [],
+    templateUrl: './chord-diagram.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './chord-diagram.component.css'
 })
 export class ChordDiagramComponent {
   @Input() chord!: Chord;

@@ -113,7 +113,7 @@
               <span class="mini">
                 @for (inst of ginstr; track inst) {
                   @for (s of steps; track s) {
-                    <i [class.on]="stepOn(it.groove?.[inst], s)"></i>
+                    <i [class.on]="stepOn($safeNavigationMigration(it.groove?.[inst]), s)"></i>
                   }
                 }
               </span>

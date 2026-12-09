@@ -1,34 +1,38 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { ApiService } from '../../services/api.service';
 import { Artist, ArtistSong } from '../../models';
 
 @Component({
-  selector: 'app-artist',
-  standalone: true,
-  imports: [CommonModule, RouterLink],
-  templateUrl: './artist.component.html',
-  styleUrl: './artist.component.css',
+    selector: 'app-artist',
+    imports: [RouterLink],
+    templateUrl: './artist.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './artist.component.css'
 })
 export class ArtistComponent implements OnInit {
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
+  private cdr = inject(ChangeDetectorRef);
 
   artistId = 0;
   artist: Artist | null = null;
   songs: ArtistSong[] = [];
 
   ngOnInit() {
-    this.artistId = Number(this.route.snapshot.paramMap.get('id'));
-    this.load();
+    this.route.paramMap.subscribe((params) => {
+      this.artistId = Number(params.get('id'));
+      this.load();
+    });
   }
 
   load() {
     this.api.getArtistSongs(this.artistId).subscribe((r) => {
       this.artist = r.artist;
       this.songs = r.items;
+      this.cdr.markForCheck();
     });
   }
 
@@ -36,12 +40,14 @@ export class ArtistComponent implements OnInit {
     if (!this.artist) return;
     this.api.toggleFavorite('artist', this.artist.id).subscribe((r) => {
       if (this.artist) this.artist.favorited = r.active;
+      this.cdr.markForCheck();
     });
   }
 
   toggleSongFavorite(song: ArtistSong) {
     this.api.toggleFavorite('song', song.id).subscribe((r) => {
       song.favorited = r.active;
+      this.cdr.markForCheck();
     });
   }
 }

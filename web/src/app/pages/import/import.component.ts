@@ -1,5 +1,5 @@
-import { Component, OnInit, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, inject, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
+
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 
@@ -7,14 +7,15 @@ import { ApiService } from '../../services/api.service';
 import { Folder, ImportStatus } from '../../models';
 
 @Component({
-  selector: 'app-import',
-  standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
-  templateUrl: './import.component.html',
-  styleUrl: './import.component.css',
+    selector: 'app-import',
+    imports: [FormsModule, RouterLink],
+    templateUrl: './import.component.html',
+    changeDetection: ChangeDetectionStrategy.Eager,
+    styleUrl: './import.component.css'
 })
 export class ImportComponent implements OnInit {
   private api = inject(ApiService);
+  private cdr = inject(ChangeDetectorRef);
 
   status: ImportStatus | null = null;
   scanDir = '';
@@ -33,7 +34,10 @@ export class ImportComponent implements OnInit {
 
   ngOnInit() {
     this.refreshStatus();
-    this.api.getFolders().subscribe((r) => (this.folders = r.items));
+    this.api.getFolders().subscribe((r) => {
+      this.folders = r.items;
+      this.cdr.markForCheck();
+    });
   }
 
   get today(): string {
@@ -51,7 +55,10 @@ export class ImportComponent implements OnInit {
   }
 
   refreshStatus() {
-    this.api.importStatus().subscribe((s) => (this.status = s));
+    this.api.importStatus().subscribe((s) => {
+      this.status = s;
+      this.cdr.markForCheck();
+    });
   }
 
   onScan() {
@@ -62,10 +69,12 @@ export class ImportComponent implements OnInit {
         this.scanResult = r;
         this.scanning = false;
         this.refreshStatus();
+        this.cdr.markForCheck();
       },
       error: (e) => {
         this.scanning = false;
         this.indexMessage = 'Scan failed: ' + (e.error?.error || e.message);
+        this.cdr.markForCheck();
       },
     });
   }
@@ -84,10 +93,17 @@ export class ImportComponent implements OnInit {
           folderId = existing.id;
         } else {
           const created = await this.api.createFolder(name).toPromise();
-          if (!created) return;
+          if (!created) {
+            this.indexing = false;
+            this.cdr.markForCheck();
+            return;
+          }
           folderId = created.id;
         }
-        this.api.getFolders().subscribe((r) => (this.folders = r.items));
+        this.api.getFolders().subscribe((r) => {
+          this.folders = r.items;
+          this.cdr.markForCheck();
+        });
       } else if (this.targetFolderId !== '') {
         folderId = Number(this.targetFolderId);
       }
@@ -99,15 +115,18 @@ export class ImportComponent implements OnInit {
           }`;
           this.errors = r.errors;
           this.refreshStatus();
+          this.cdr.markForCheck();
         },
         error: (e) => {
           this.indexing = false;
           this.indexMessage = 'Index failed: ' + (e.error?.error || e.message);
+          this.cdr.markForCheck();
         },
       });
     } catch (err: any) {
       this.indexing = false;
       this.indexMessage = 'Index failed: ' + (err?.message || err);
+      this.cdr.markForCheck();
     }
   }
 
@@ -133,10 +152,12 @@ export class ImportComponent implements OnInit {
         this.uploading = false;
         this.uploadResult = `Uploaded ${r.uploaded} file(s) — now index them.`;
         this.refreshStatus();
+        this.cdr.markForCheck();
       },
       error: (e) => {
         this.uploading = false;
         this.uploadResult = 'Upload failed: ' + (e.error?.error || e.message);
+        this.cdr.markForCheck();
       },
     });
   }
