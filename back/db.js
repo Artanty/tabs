@@ -8,10 +8,11 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USERNAME,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_DATABASE,
+  // safe api-v2 names first (PRJ_*), v1 unprefixed as local-dev fallback
+  host: process.env.PRJ_DB_HOST || process.env.DB_HOST,
+  user: process.env.PRJ_DB_USERNAME || process.env.DB_USERNAME,
+  password: process.env.PRJ_DB_PASSWORD || process.env.DB_PASSWORD,
+  database: process.env.PRJ_DB_DATABASE || process.env.DB_DATABASE,
   charset: "utf8mb4",
   waitForConnections: true,
   connectionLimit: 8,

@@ -11,7 +11,7 @@ const { searchUg, fetchUgTab } = require("./ug");
 const { seedChords } = require("./chord-data");
 const { applySchema, one, q, rows } = require("./db");
 
-const PORT = process.env.PORT || 3042;
+const PORT = process.env.HST_PORT || process.env.PORT || 3042; // safe api-v2 first
 const ROOT_DIR = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT_DIR, "data");
 const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
@@ -864,25 +864,96 @@ app.get("/api/chords", async (req, res) => {
   res.json(await rows(sql, params));
 });
 
+// OpenAPI metadata (feat openapi v2 contract: handler.openapi on the route stack).
+// Post-hoc table — route definitions above stay untouched; the openapi feature
+// walks app._router.stack at request time, so this cannot drift from the routes.
+app.set("openapi title", "tabs");
+app.set("openapi version", "1.0.0");
+const OPENAPI_DOCS = {
+  "GET /api/artists": "List artists with song/tab counts",
+  "GET /api/artists/:id/songs": "List an artist's songs",
+  "GET /api/songs/:id": "Song detail with its tabs",
+  "GET /api/tabs/all": "All tabs (id, song, artist) — no file bodies",
+  "GET /api/tabs/:id": "Tab metadata",
+  "GET /api/tabs/:id/file": "Download the tab source file (.gp* / text)",
+  "GET /api/tabs/:id/text": "Tab rendered as plain text",
+  "GET /api/tabs/:id/drums": "Drum-track summary extracted from the GP file",
+  "POST /api/gp/drums": "Extract drums from an uploaded GP file (multipart)",
+  "GET /api/ug/search": "Search Ultimate Guitar tabs",
+  "POST /api/ug/import": "Import a tab from Ultimate Guitar",
+  "GET /api/ug/tabs/:id": "UG tab metadata",
+  "GET /api/ug/tabs/:id/text": "UG tab content as text",
+  "GET /api/folders": "List folders",
+  "POST /api/folders": "Create a folder",
+  "PATCH /api/folders/:id": "Rename a folder",
+  "DELETE /api/folders/:id": "Delete a folder",
+  "GET /api/folders/:id": "Folder detail with items",
+  "POST /api/folders/:id/items": "Add an item to a folder",
+  "DELETE /api/folders/:id/items/:kind/:tabId": "Remove an item from a folder",
+  "GET /api/favorites": "Favorite tabs with details",
+  "POST /api/favorites": "Toggle a tab favorite",
+  "GET /api/favorites/ids": "Favorite tab ids only",
+  "GET /api/search": "Global search (artists, songs, tabs)",
+  "POST /api/import/scan": "Scan the server folder for new tab files",
+  "POST /api/import/upload": "Upload tab files for import (multipart)",
+  "POST /api/import/index": "Index pending uploaded files",
+  "GET /api/import/status": "Import queue status",
+  "GET /api/health": "Liveness check",
+  "GET /api/library/stats": "Pattern library stats (counts, kits)",
+  "GET /api/library/search": "Search patterns (groove match or free query)",
+  "GET /api/library/item/:id/midi": "Pattern MIDI (all ch-10 tracks merged)",
+  "GET /api/library/item/:id/notes": "Pattern note data",
+  "POST /api/library/scan": "Scan for new pattern corpora (post-deploy folders)",
+  "GET /api/chords/qualities": "Chord quality catalog",
+  "GET /api/chords": "Chord lookup from note sets",
+};
+for (const layer of app._router.stack) {
+  if (!layer.route) continue;
+  for (const method of Object.keys(layer.route.methods)) {
+    const key = `${method.toUpperCase()} ${layer.route.path}`;
+    const meta = OPENAPI_DOCS[key]
+      || (layer.route.path instanceof RegExp ? "SPA fallback — serves index.html for non-/api paths" : null);
+    const h = (layer.route.stack || [])[0];
+    if (meta && h && h.handle) h.handle.openapi = { summary: meta };
+  }
+}
+
+// Feature slots (feat backend-slots spec). WHO fills a slot is config
+// (FEAT_<ID>_SLOT env rows — absent = dormant); WHERE slots sit is host code.
+// The loader is ESM (CommonJS host → dynamic import); it vendors nothing else.
+const mountFeatures = async () => {
+  const { mountBackendFeatures } = await import("./features/loader.mjs");
+  return mountBackendFeatures(app);
+};
+
 // Static SPA — serve the built Angular app (web/dist) from this same server,
 // so production is ONE process. Dev keeps `ng serve` + proxy on :4200.
-const WEB_DIST = path.join(ROOT_DIR, "web", "dist", "tabs-web");
-const WEB_BROWSER = path.join(WEB_DIST, "browser"); // @angular/build layout
-const webRoot = fs.existsSync(WEB_BROWSER) ? WEB_BROWSER : WEB_DIST;
-if (fs.existsSync(path.join(webRoot, "index.html"))) {
-  app.use(express.static(webRoot));
-  // SPA fallback: everything not caught by an /api route serves index.html,
-  // so Angular routes (/patterns, /tab/3, …) survive a page refresh.
-  app.get(/^\/(?!api\/).*/, (_req, res) => {
-    res.sendFile(path.join(webRoot, "index.html"));
-  });
-} else {
-  console.log("[web] no build found in web/dist — serving API only (run `ng build` in web/)");
-}
+// Registered AFTER feature mounting so feat routes (e.g. /openapi.json)
+// win over the SPA fallback.
+const serveStatic = () => {
+  const WEB_DIST = path.join(ROOT_DIR, "web", "dist", "tabs-web");
+  const WEB_BROWSER = path.join(WEB_DIST, "browser"); // @angular/build layout
+  const webRoot = fs.existsSync(WEB_BROWSER) ? WEB_BROWSER : WEB_DIST;
+  if (fs.existsSync(path.join(webRoot, "index.html"))) {
+    app.use(express.static(webRoot));
+    // SPA fallback: everything not caught by an /api route serves index.html,
+    // so Angular routes (/patterns, /tab/3, …) survive a page refresh.
+    const spaFallback = (_req, res) => {
+      res.sendFile(path.join(webRoot, "index.html"));
+    };
+    spaFallback.openapi = { summary: "SPA fallback — serves index.html for non-/api paths" };
+    app.get(/^\/(?!api\/).*/, spaFallback);
+  } else {
+    console.log("[web] no build found in web/dist — serving API only (run `ng build` in web/)");
+  }
+};
 
 applySchema()
   .then(() => seedChords())
-  .then(() => {
+  .then(mountFeatures)
+  .then((mounted) => {
+    if (mounted && mounted.length) console.log(`[feat] mounted: ${mounted.join(", ")}`);
+    serveStatic();
     app.listen(PORT, () => {
       console.log(`Tabs API (MySQL) listening on http://localhost:${PORT}`);
     });
