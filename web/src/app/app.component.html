@@ -11,3 +11,6 @@
 <main>
   <router-outlet />
 </main>
+<footer>
+  <feat-slot slot="app-version" [attrs]="{ version: buildVersion }" />
+</footer>
